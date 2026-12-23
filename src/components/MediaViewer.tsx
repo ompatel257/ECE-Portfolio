@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Cpu,
+  ExternalLink,
   Film,
   Play,
   Radio,
@@ -28,6 +29,7 @@ export interface ProjectHeroVisualProps {
   autoPlay?: boolean;
   showManualControlsOnHover?: boolean;
   showVideoBadge?: boolean;
+  onOpenVideo?: () => void;
 }
 
 export interface FramedProjectImageProps {
@@ -631,7 +633,13 @@ export const ProjectVideoPlayer = memo(function ProjectVideoPlayer({
   const isEsp32 =
     descriptor.includes('esp32') || descriptor.includes('conveyor') || descriptor.includes('game');
 
-  const showFallback = !video.src || failed;
+  const isYoutube = Boolean(video.youtubeId);
+  const showFallback = !isYoutube && (!video.src || failed);
+  const isSideways = video.rotateDeg === -90 || video.rotateDeg === 90;
+  const youtubeWatchUrl = video.youtubeId ? `https://youtu.be/${video.youtubeId}` : null;
+  const youtubeEmbedUrl = video.youtubeId
+    ? `https://www.youtube-nocookie.com/embed/${video.youtubeId}?rel=0&modestbranding=1`
+    : null;
 
   return (
     <div
@@ -639,7 +647,32 @@ export const ProjectVideoPlayer = memo(function ProjectVideoPlayer({
       style={{ borderColor: p.border, backgroundColor: p.panel }}
     >
       <div className="relative aspect-video w-full overflow-hidden bg-black">
-        {!showFallback ? (
+        {isYoutube && youtubeEmbedUrl ? (
+          isSideways ? (
+            <iframe
+              src={youtubeEmbedUrl}
+              title={video.title}
+              loading="lazy"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allowFullScreen
+              className="absolute left-1/2 top-1/2 border-0"
+              style={{
+                width: '56.25%',
+                height: '56.25%',
+                transform: `translate(-50%, -50%) rotate(${video.rotateDeg}deg)`,
+              }}
+            />
+          ) : (
+            <iframe
+              src={youtubeEmbedUrl}
+              title={video.title}
+              loading="lazy"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allowFullScreen
+              className="h-full w-full border-0"
+            />
+          )
+        ) : !showFallback ? (
           <video
             controls
             preload="metadata"
@@ -696,11 +729,24 @@ export const ProjectVideoPlayer = memo(function ProjectVideoPlayer({
           <p className="font-display text-sm font-semibold text-white">{video.title}</p>
           <p className="mt-0.5 text-xs leading-relaxed text-slate-300">{video.caption}</p>
         </div>
-        {video.durationLabel && (
-          <span className="tabular shrink-0 rounded border border-white/15 bg-black/40 px-2 py-0.5 font-mono text-[10px] text-slate-300">
-            {video.durationLabel}
-          </span>
-        )}
+        <div className="flex shrink-0 items-center gap-2">
+          {video.durationLabel && (
+            <span className="tabular rounded border border-white/15 bg-black/40 px-2 py-0.5 font-mono text-[10px] text-slate-300">
+              {video.durationLabel}
+            </span>
+          )}
+          {youtubeWatchUrl && (
+            <a
+              href={youtubeWatchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded border border-white/15 bg-black/40 px-2 py-0.5 font-mono text-[10px] text-slate-200 transition-transform duration-150 hover:scale-[1.03] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+            >
+              YouTube
+              <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+            </a>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -715,6 +761,7 @@ export const ProjectHeroVisual = memo(function ProjectHeroVisual({
   autoPlay = true,
   showManualControlsOnHover = false,
   showVideoBadge = true,
+  onOpenVideo,
 }: ProjectHeroVisualProps) {
   const activeTheme: StationId = theme ?? project.station;
   const p = THEME_PALETTE[activeTheme];
@@ -812,25 +859,49 @@ export const ProjectHeroVisual = memo(function ProjectHeroVisual({
         renderFallback()
       )}
 
-      {/* Subtle Demo Video Badge — bottom-right when showing diagram fallback so top bar never overlaps */}
-      {hasVideo && (
-        <span
-          className={`pointer-events-none absolute inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-white ${
-            showImage ? 'left-2.5 top-2.5' : 'bottom-2.5 right-2.5'
-          }`}
-          style={{
-            backgroundColor: 'rgba(11, 15, 23, 0.92)',
-            borderColor: `${p.accent}88`,
-          }}
-        >
-          <Play
-            className="h-2.5 w-2.5 fill-current"
-            style={{ color: p.accent }}
-            aria-hidden="true"
-          />
-          DEMO VIDEO
-        </span>
-      )}
+      {/* Clickable Demo Video Badge — opens the project dossier straight to the pinned video stage */}
+      {hasVideo &&
+        (onOpenVideo ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenVideo();
+            }}
+            aria-label={`Watch demo video for ${project.title}`}
+            className={`absolute z-10 inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-white transition-transform duration-150 hover:scale-105 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+              showImage ? 'left-2.5 top-2.5' : 'bottom-2.5 right-2.5'
+            }`}
+            style={{
+              backgroundColor: 'rgba(11, 15, 23, 0.92)',
+              borderColor: `${p.accent}AA`,
+            }}
+          >
+            <Play
+              className="h-2.5 w-2.5 fill-current"
+              style={{ color: p.accent }}
+              aria-hidden="true"
+            />
+            DEMO VIDEO
+          </button>
+        ) : (
+          <span
+            className={`pointer-events-none absolute inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-white ${
+              showImage ? 'left-2.5 top-2.5' : 'bottom-2.5 right-2.5'
+            }`}
+            style={{
+              backgroundColor: 'rgba(11, 15, 23, 0.92)',
+              borderColor: `${p.accent}88`,
+            }}
+          >
+            <Play
+              className="h-2.5 w-2.5 fill-current"
+              style={{ color: p.accent }}
+              aria-hidden="true"
+            />
+            DEMO VIDEO
+          </span>
+        ))}
 
       {/* Subtle Prev/Next hit zones revealed on hover/focus */}
       {hasMultiple && (

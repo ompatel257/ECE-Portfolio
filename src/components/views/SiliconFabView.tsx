@@ -166,6 +166,7 @@ const FlagshipTimerCard = memo(function FlagshipTimerCard({
             aspectClassName="aspect-[16/10]"
             priority={true}
             autoPlayMs={autoPlayMs}
+            onOpenVideo={() => onSelectProject?.(project)}
           />
         </div>
 
@@ -343,6 +344,7 @@ const SchematicModuleCard = memo(function SchematicModuleCard({
           theme="silicon-fab"
           aspectClassName="aspect-[16/10]"
           autoPlayMs={autoPlayMs}
+          onOpenVideo={() => onSelectProject?.(project)}
         />
       </div>
 

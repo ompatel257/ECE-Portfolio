@@ -222,6 +222,7 @@ const TelemetryProjectCard = memo(function TelemetryProjectCard({
           aspectClassName="aspect-[16/10]"
           priority={priority}
           autoPlayMs={autoPlayMs}
+          onOpenVideo={() => onSelectProject?.(project)}
         />
       </div>
 

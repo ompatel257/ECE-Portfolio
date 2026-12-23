@@ -25,6 +25,8 @@ export interface StorySection {
 
 export interface ProjectVideo {
   src?: string;
+  youtubeId?: string;
+  rotateDeg?: number;
   poster?: string;
   title: string;
   caption: string;

@@ -443,6 +443,7 @@ const BenchProjectCard = React.memo(function BenchProjectCard({
               aspectClassName="aspect-[16/10]"
               priority={isFirst}
               autoPlayMs={autoPlayMs}
+              onOpenVideo={() => onSelect(project)}
             />
           </div>
         </div>

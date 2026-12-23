@@ -323,6 +323,7 @@ const PinnedProjectCard = React.memo(function PinnedProjectCard({
               priority={index < 3}
               autoPlay={false}
               showManualControlsOnHover
+              onOpenVideo={() => onSelect(project)}
             />
           </div>
 
