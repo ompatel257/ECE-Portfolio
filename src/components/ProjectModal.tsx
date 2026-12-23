@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
 import {
   ArrowLeft,
   ArrowRight,
@@ -186,6 +186,7 @@ export function ProjectModal({
   theme,
   stationProjects = [],
   onSelectProject,
+  suspendEscape = false,
 }: ProjectModalProps) {
   const activeThemeKey: StationId = theme ?? project?.station ?? 'mission-control';
   const cfg = THEME_CONFIG[activeThemeKey];
@@ -204,6 +205,8 @@ export function ProjectModal({
   const prevFocusRef = useRef<HTMLElement | null>(null);
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
   const rafRef = useRef<number | null>(null);
+  const isJumpingRef = useRef(false);
+  const jumpTimerRef = useRef<number | null>(null);
 
   const lightboxOpenRef = useRef(false);
   lightboxOpenRef.current = lightboxOpen;
@@ -237,6 +240,11 @@ export function ProjectModal({
     setLightboxOpen(false);
     setLightboxZoomed(false);
     setCopiedLink(false);
+    isJumpingRef.current = false;
+    if (jumpTimerRef.current !== null) {
+      window.clearTimeout(jumpTimerRef.current);
+      jumpTimerRef.current = null;
+    }
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
@@ -246,18 +254,6 @@ export function ProjectModal({
   }, [project, storySections]);
 
   const isOpen = Boolean(project);
-
-  // Dedicated body scroll lock — mathematically impossible to leak `overflow: hidden`
-  useEffect(() => {
-    if (!isOpen) {
-      document.body.style.overflow = '';
-      return;
-    }
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = '';
-    };
-  }, [isOpen]);
 
   // Capture/restore focus cleanly on open -> close transitions only
   useEffect(() => {
@@ -277,6 +273,7 @@ export function ProjectModal({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (suspendEscape) return;
         e.preventDefault();
         if (lightboxOpenRef.current) {
           setLightboxOpen(false);
@@ -323,7 +320,7 @@ export function ProjectModal({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [project, images.length, onClose]);
+  }, [project, images.length, onClose, suspendEscape]);
 
   // IntersectionObserver sync for sticky jump rail + paired sticky visual plate
   useEffect(() => {
@@ -332,8 +329,22 @@ export function ProjectModal({
       return;
     }
 
+    const cancelJumpLock = () => {
+      if (isJumpingRef.current) {
+        isJumpingRef.current = false;
+        if (jumpTimerRef.current !== null) {
+          window.clearTimeout(jumpTimerRef.current);
+          jumpTimerRef.current = null;
+        }
+      }
+    };
+
+    root.addEventListener('wheel', cancelJumpLock, { passive: true });
+    root.addEventListener('touchstart', cancelJumpLock, { passive: true });
+
     const observer = new IntersectionObserver(
       (entries) => {
+        if (isJumpingRef.current) return;
         const visible = entries
           .filter((e) => e.isIntersecting)
           .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
@@ -359,7 +370,11 @@ export function ProjectModal({
       if (el) observer.observe(el);
     }
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      root.removeEventListener('wheel', cancelJumpLock);
+      root.removeEventListener('touchstart', cancelJumpLock);
+    };
   }, [project, storySections, images.length]);
 
   // Compositor-only reading progress bar (mutates transform directly inside rAF — zero React re-renders)
@@ -381,6 +396,9 @@ export function ProjectModal({
       if (rafRef.current !== null) {
         window.cancelAnimationFrame(rafRef.current);
       }
+      if (jumpTimerRef.current !== null) {
+        window.clearTimeout(jumpTimerRef.current);
+      }
     };
   }, []);
 
@@ -390,6 +408,14 @@ export function ProjectModal({
       if (typeof sec.imageIndex === 'number' && sec.imageIndex < images.length) {
         setImageIndex(sec.imageIndex);
       }
+      isJumpingRef.current = true;
+      if (jumpTimerRef.current !== null) {
+        window.clearTimeout(jumpTimerRef.current);
+      }
+      jumpTimerRef.current = window.setTimeout(() => {
+        isJumpingRef.current = false;
+        jumpTimerRef.current = null;
+      }, 650);
       sectionRefs.current[sec.id]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     },
     [images.length]
@@ -416,28 +442,29 @@ export function ProjectModal({
       (s) => s.id === 'architecture' || /architecture|register/i.test(s.title)
     )?.id ?? storySections[0]?.id;
 
-  if (!project) return null;
-
   return (
-    <motion.div
-      key="project-modal-backdrop"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.16, ease: 'easeOut' }}
-      className="fixed inset-0 z-[95] flex items-center justify-center bg-[#070A10]/95 p-2 sm:p-5"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="project-modal-title"
-    >
-          <motion.div
-            ref={dialogRef}
-            key={project.id}
-            initial={{ opacity: 0, scale: 0.975, y: 12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.975, y: 8 }}
-            transition={{ duration: 0.22, ease: ARCHITECTURAL_EASE }}
-            onClick={(e) => e.stopPropagation()}
+    <AnimatePresence>
+      {project && (
+        <motion.div
+          key="project-modal-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, pointerEvents: 'none' }}
+          transition={{ duration: 0.16, ease: 'easeOut' }}
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-[#070A10]/95 p-2 sm:p-5"
+          onClick={onClose}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="project-modal-title"
+        >
+          <LayoutGroup id={`modal-${project.id}`}>
+            <motion.div
+              ref={dialogRef}
+              key={project.id}
+              initial={{ opacity: 0, scale: 0.975, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              transition={{ duration: 0.22, ease: ARCHITECTURAL_EASE }}
+              onClick={(e) => e.stopPropagation()}
             className="relative flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border text-slate-100"
             style={{ backgroundColor: cfg.surface, borderColor: cfg.border }}
           >
@@ -582,7 +609,7 @@ export function ProjectModal({
                       >
                         {isActive && (
                           <motion.span
-                            layoutId="modal-jump-pill"
+                            layoutId={`modal-jump-pill-${project.id}`}
                             transition={TACTILE_SPRING}
                             className="absolute inset-0 -z-10 rounded"
                             style={{ backgroundColor: cfg.accent }}
@@ -648,7 +675,7 @@ export function ProjectModal({
                           {/* Gliding 2px active vertical accent rail */}
                           {isActive && (
                             <motion.span
-                              layoutId="modal-story-rail"
+                              layoutId={`modal-story-rail-${project.id}`}
                               transition={TACTILE_SPRING}
                               className="absolute inset-y-0 left-0 w-[2px] rounded-full"
                               style={{ backgroundColor: cfg.accent }}
@@ -1064,7 +1091,9 @@ export function ProjectModal({
                 )}
 
                 <div
-                  className="flex max-h-[82vh] max-w-[92vw] items-center justify-center overflow-auto rounded border border-white/15"
+                  className={`flex max-h-[82vh] max-w-[92vw] overflow-auto rounded border border-white/15 ${
+                    lightboxZoomed ? 'items-start justify-start' : 'items-center justify-center'
+                  }`}
                   style={{
                     backgroundColor:
                       currentImage.presentation === 'schematic' ? '#F8FAFC' : '#05070B',
@@ -1077,8 +1106,10 @@ export function ProjectModal({
                   <img
                     src={currentImage.url}
                     alt={currentImage.alt}
-                    className={`max-h-[80vh] max-w-[90vw] object-contain transition-transform duration-200 ease-out ${
-                      lightboxZoomed ? 'cursor-zoom-out scale-[2]' : 'cursor-zoom-in scale-100'
+                    className={`object-contain ${
+                      lightboxZoomed
+                        ? 'w-[175%] min-w-[1600px] max-w-none cursor-zoom-out'
+                        : 'max-h-[80vh] max-w-[90vw] cursor-zoom-in'
                     }`}
                   />
                 </div>
@@ -1090,7 +1121,10 @@ export function ProjectModal({
               </motion.div>
             )}
           </AnimatePresence>
+          </LayoutGroup>
         </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 

@@ -306,11 +306,8 @@ export function CommandPalette({
       setActiveIndex(0);
       setCopiedNotice(false);
       const t = window.setTimeout(() => inputRef.current?.focus(), 20);
-      const prevOverflow = document.body.style.overflow;
-      document.body.style.overflow = 'hidden';
       return () => {
         window.clearTimeout(t);
-        document.body.style.overflow = prevOverflow;
       };
     } else if (prevFocusRef.current) {
       prevFocusRef.current.focus?.();
@@ -374,7 +371,7 @@ export function CommandPalette({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
-          className="fixed inset-0 z-[100] flex items-start justify-center bg-black/70 px-4 pt-[10vh] backdrop-blur-sm sm:pt-[12vh]"
+          className="fixed inset-0 z-[100] flex items-start justify-center bg-[#070A10]/90 px-4 pt-[10vh] sm:pt-[12vh]"
           onClick={onClose}
           role="dialog"
           aria-modal="true"

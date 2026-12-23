@@ -259,6 +259,14 @@ export function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, [goTo]);
 
+  // Centralize body scroll lock across all top-level overlays
+  useEffect(() => {
+    document.body.style.overflow = commandOpen || Boolean(selectedProject) ? 'hidden' : '';
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [commandOpen, selectedProject]);
+
   // Global Cmd/Ctrl + K shortcut for Command Palette
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -288,6 +296,7 @@ export function App() {
   const handleNavigate = useCallback(
     (dest: NavDestination) => {
       goTo(dest);
+      setSelectedProject(null);
       setHighlightedProjectId(null);
       const targetHash = `#${dest}`;
       if (window.location.hash !== targetHash) {
@@ -502,6 +511,7 @@ export function App() {
               theme={selectedProject?.station}
               stationProjects={activeModalStationProjects}
               onSelectProject={handleSelectModalProject}
+              suspendEscape={commandOpen}
             />
           </Suspense>
         )}

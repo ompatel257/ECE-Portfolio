@@ -30,6 +30,7 @@ export const PROFILE: ProfileData = {
   resumeUrl: './InternshipResume_OmPatel.pdf',
   resumeLocalPath: './InternshipResume_OmPatel.pdf',
   fullPortfolioUrl: './Om_Patel_Engineering_Portfolio.pdf',
+  hasCompiledPortfolioPdf: false,
   email: 'opatel97@gatech.edu',
   linkedinUrl: 'https://linkedin.com/in/ompatel25',
   githubUrl: 'https://github.com/ompatel257',

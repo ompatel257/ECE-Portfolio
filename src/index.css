@@ -197,7 +197,7 @@
     contain-intrinsic-size: auto 420px;
   }
 
-  /* Compositor-only pointer-tracked card sheen (reads --mx/--my from usePointerSheen) */
+  /* Compositor-only pointer-tracked card sheen (fixed orb moved via transform only) */
   .card-sheen {
     position: relative;
   }
@@ -205,26 +205,39 @@
   .card-sheen::before {
     content: '';
     position: absolute;
-    inset: 0;
+    top: 0;
+    left: 0;
+    width: 420px;
+    height: 420px;
+    border-radius: 50%;
     pointer-events: none;
     z-index: 2;
-    border-radius: inherit;
     opacity: 0;
     background: radial-gradient(
-      360px circle at var(--mx, 50%) var(--my, 50%),
-      var(--sheen-color, rgba(255, 255, 255, 0.085)),
-      transparent 62%
+      circle,
+      var(--sheen-color, rgba(255, 255, 255, 0.085)) 0%,
+      transparent 66%
+    );
+    transform: translate3d(
+      calc(var(--mx-px, -420px) - 210px),
+      calc(var(--my-px, -420px) - 210px),
+      0
     );
     transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .card-sheen:hover::before {
     opacity: 1;
+    will-change: transform, opacity;
   }
 
   /* Compositor-only hover micro-lift & tactile press detent */
   .card-lift {
     transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .card-lift:hover,
+  .card-lift:focus-within {
     will-change: transform;
   }
 

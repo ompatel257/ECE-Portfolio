@@ -401,6 +401,7 @@ const BenchProjectCard = React.memo(function BenchProjectCard({
   return (
     <motion.article
       ref={setRefs}
+      onPointerEnter={sheen.onPointerEnter}
       onPointerMove={sheen.onPointerMove}
       onPointerLeave={sheen.onPointerLeave}
       data-highlighted={isHighlighted ? 'true' : undefined}

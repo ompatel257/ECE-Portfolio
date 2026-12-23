@@ -78,7 +78,7 @@ const STATION_JUMP_TARGETS: { dest: NavDestination; code: string; label: string 
 
 const RESUME_FILENAME = 'InternshipResume_OmPatel.pdf';
 const FULL_PORTFOLIO_FILENAME = 'Om_Patel_Engineering_Portfolio.pdf';
-const RESUME_PREVIEW_SOURCES = ['./assets/resume_preview.webp', './assets/resume_preview.png'];
+const RESUME_PREVIEW_SOURCES = ['./assets/resume_preview.webp'];
 
 const BELOW_FOLD_STYLE: MotionStyle = {
   contentVisibility: 'auto',
@@ -1075,10 +1075,10 @@ export function DatasheetView({
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const zoomTriggerRef = useRef<HTMLButtonElement | null>(null);
 
-  // Full compiled portfolio PDF availability probe
+  // Full compiled portfolio PDF availability (controlled by profile flag to avoid 404 HEAD probes)
   const fullPortfolioUrl =
     profile.fullPortfolioUrl || './Om_Patel_Engineering_Portfolio.pdf';
-  const [fullPortfolioReady, setFullPortfolioReady] = useState<boolean>(false);
+  const fullPortfolioReady = Boolean(profile.hasCompiledPortfolioPdf && fullPortfolioUrl);
 
   // Profile image fallback
   const [photoError, setPhotoError] = useState(false);
@@ -1094,29 +1094,6 @@ export function DatasheetView({
 
   const previewFailed = previewSrcIdx >= RESUME_PREVIEW_SOURCES.length;
   const activePreviewSrc = previewFailed ? '' : RESUME_PREVIEW_SOURCES[previewSrcIdx];
-
-  // Probe full compiled portfolio PDF once via HEAD
-  useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-
-    fetch(fullPortfolioUrl, { method: 'HEAD', signal: controller.signal })
-      .then((res) => {
-        if (!active) return;
-        const ct = (res.headers.get('content-type') || '').toLowerCase();
-        // Reject SPA HTML fallbacks returned with 200 OK
-        setFullPortfolioReady(res.ok && !ct.includes('text/html'));
-      })
-      .catch(() => {
-        if (!active) return;
-        setFullPortfolioReady(false);
-      });
-
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [fullPortfolioUrl]);
 
   const highlightedProject = useMemo(
     () =>

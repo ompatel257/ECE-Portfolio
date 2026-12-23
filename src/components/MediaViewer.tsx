@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ChevronLeft,
@@ -622,10 +622,12 @@ export const ProjectVideoPlayer = memo(function ProjectVideoPlayer({
   className = '',
 }: ProjectVideoPlayerProps) {
   const [failed, setFailed] = useState(false);
+  const [ytLoaded, setYtLoaded] = useState(false);
 
   useEffect(() => {
     setFailed(false);
-  }, [video.src]);
+    setYtLoaded(false);
+  }, [video.src, video.youtubeId]);
 
   const p = THEME_PALETTE[theme];
   const descriptor = `${video.title} ${video.expectedFilePath} ${video.src ?? ''}`.toLowerCase();
@@ -637,8 +639,11 @@ export const ProjectVideoPlayer = memo(function ProjectVideoPlayer({
   const showFallback = !isYoutube && (!video.src || failed);
   const isSideways = video.rotateDeg === -90 || video.rotateDeg === 90;
   const youtubeWatchUrl = video.youtubeId ? `https://youtu.be/${video.youtubeId}` : null;
+  const youtubeThumbUrl = video.youtubeId
+    ? `https://i.ytimg.com/vi/${video.youtubeId}/hqdefault.jpg`
+    : null;
   const youtubeEmbedUrl = video.youtubeId
-    ? `https://www.youtube-nocookie.com/embed/${video.youtubeId}?rel=0&modestbranding=1`
+    ? `https://www.youtube-nocookie.com/embed/${video.youtubeId}?rel=0&modestbranding=1&autoplay=1`
     : null;
 
   return (
@@ -648,29 +653,69 @@ export const ProjectVideoPlayer = memo(function ProjectVideoPlayer({
     >
       <div className="relative aspect-video w-full overflow-hidden bg-black">
         {isYoutube && youtubeEmbedUrl ? (
-          isSideways ? (
-            <iframe
-              src={youtubeEmbedUrl}
-              title={video.title}
-              loading="lazy"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-              allowFullScreen
-              className="absolute left-1/2 top-1/2 border-0"
-              style={{
-                width: '56.25%',
-                height: '56.25%',
-                transform: `translate(-50%, -50%) rotate(${video.rotateDeg}deg)`,
-              }}
-            />
+          ytLoaded ? (
+            isSideways ? (
+              <iframe
+                src={youtubeEmbedUrl}
+                title={video.title}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                className="absolute left-1/2 top-1/2 border-0"
+                style={{
+                  width: '56.25%',
+                  height: '56.25%',
+                  transform: `translate(-50%, -50%) rotate(${video.rotateDeg}deg)`,
+                }}
+              />
+            ) : (
+              <iframe
+                src={youtubeEmbedUrl}
+                title={video.title}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                className="h-full w-full border-0"
+              />
+            )
           ) : (
-            <iframe
-              src={youtubeEmbedUrl}
-              title={video.title}
-              loading="lazy"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-              allowFullScreen
-              className="h-full w-full border-0"
-            />
+            <button
+              type="button"
+              onClick={() => setYtLoaded(true)}
+              aria-label={`Play ${video.title}`}
+              className="group relative flex h-full w-full items-center justify-center overflow-hidden bg-black text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#38BDF8]"
+            >
+              {youtubeThumbUrl && (
+                <img
+                  src={youtubeThumbUrl}
+                  alt={video.title}
+                  loading="lazy"
+                  decoding="async"
+                  className="h-full w-full object-cover opacity-80 transition-transform duration-200 group-hover:scale-[1.03] group-hover:opacity-95"
+                  style={isSideways ? { transform: `rotate(${video.rotateDeg}deg)` } : undefined}
+                />
+              )}
+              <span
+                className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-black/30"
+                aria-hidden="true"
+              />
+              <span
+                className="relative z-10 flex h-14 w-14 items-center justify-center rounded-full border-2 bg-black/75 transition-transform duration-150 group-hover:scale-110"
+                style={{ borderColor: p.accent, color: p.accent }}
+                aria-hidden="true"
+              >
+                <Play className="ml-0.5 h-6 w-6 fill-current" />
+              </span>
+              <span className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-center justify-between gap-2 px-3 py-2.5">
+                <span className="truncate font-mono text-[10px] font-semibold uppercase tracking-wider text-white">
+                  {video.title}
+                </span>
+                <span
+                  className="shrink-0 rounded border bg-black/75 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider"
+                  style={{ borderColor: `${p.accent}66`, color: p.accent }}
+                >
+                  Click to play
+                </span>
+              </span>
+            </button>
           )
         ) : !showFallback ? (
           <video
@@ -779,7 +824,13 @@ export const ProjectHeroVisual = memo(function ProjectHeroVisual({
     setFailedMap({});
   }, [project.id]);
 
-  const validIndices = images.map((_, i) => i).filter((i) => !failedMap[i]);
+  const validIndices = useMemo(() => {
+    const out: number[] = [];
+    for (let i = 0; i < images.length; i++) {
+      if (!failedMap[i]) out.push(i);
+    }
+    return out;
+  }, [images.length, failedMap]);
   const hasMultiple = validIndices.length > 1;
   const autoPlayActive = autoPlay && hasMultiple && canAnimate && !isPaused && autoPlayMs > 0;
 

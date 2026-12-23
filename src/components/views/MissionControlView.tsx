@@ -148,6 +148,7 @@ const TelemetryProjectCard = memo(function TelemetryProjectCard({
   return (
     <motion.article
       ref={assignCardRef}
+      onPointerEnter={pointerSheen.onPointerEnter}
       onPointerMove={pointerSheen.onPointerMove}
       onPointerLeave={pointerSheen.onPointerLeave}
       initial={{ opacity: 0, y: 14 }}

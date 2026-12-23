@@ -15,31 +15,58 @@ function prefersReducedMotion(): boolean {
 }
 
 /**
- * Tracks pointer coordinates inside an element and writes `--mx` / `--my` CSS custom
- * properties inside `requestAnimationFrame` — zero React state updates or re-renders.
+ * Tracks pointer coordinates inside an element using a cached DOMRect and writes
+ * `--mx-px` / `--my-px` pixel offsets inside `requestAnimationFrame` — zero
+ * React state updates and zero synchronous layout reads on `pointermove`.
  */
 export function usePointerSheen<T extends HTMLElement = HTMLElement>() {
   const ref = useRef<T | null>(null);
   const rafRef = useRef<number | null>(null);
-  const coordsRef = useRef<{ x: number; y: number }>({ x: 50, y: 50 });
+  const rectRef = useRef<DOMRect | null>(null);
+  const isHoveredRef = useRef(false);
+  const coordsRef = useRef<{ x: number; y: number }>({ x: -420, y: -420 });
 
   const flush = useCallback(() => {
     rafRef.current = null;
     const el = ref.current;
     if (!el) return;
-    el.style.setProperty('--mx', `${coordsRef.current.x.toFixed(2)}%`);
-    el.style.setProperty('--my', `${coordsRef.current.y.toFixed(2)}%`);
+    el.style.setProperty('--mx-px', `${coordsRef.current.x.toFixed(1)}px`);
+    el.style.setProperty('--my-px', `${coordsRef.current.y.toFixed(1)}px`);
   }, []);
+
+  const invalidateRect = useCallback(() => {
+    rectRef.current = null;
+  }, []);
+
+  const onPointerEnter = useCallback((e: PointerEvent<T>) => {
+    const el = ref.current;
+    if (!el) return;
+    isHoveredRef.current = true;
+    const rect = el.getBoundingClientRect();
+    rectRef.current = rect;
+    coordsRef.current = {
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top,
+    };
+    if (rafRef.current === null) {
+      rafRef.current = window.requestAnimationFrame(flush);
+    }
+  }, [flush]);
 
   const onPointerMove = useCallback(
     (e: PointerEvent<T>) => {
       const el = ref.current;
       if (!el) return;
-      const rect = el.getBoundingClientRect();
+      isHoveredRef.current = true;
+      let rect = rectRef.current;
+      if (!rect) {
+        rect = el.getBoundingClientRect();
+        rectRef.current = rect;
+      }
       if (rect.width <= 0 || rect.height <= 0) return;
       coordsRef.current = {
-        x: Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)),
-        y: Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100)),
+        x: Math.max(0, Math.min(rect.width, e.clientX - rect.left)),
+        y: Math.max(0, Math.min(rect.height, e.clientY - rect.top)),
       };
       if (rafRef.current === null) {
         rafRef.current = window.requestAnimationFrame(flush);
@@ -49,26 +76,37 @@ export function usePointerSheen<T extends HTMLElement = HTMLElement>() {
   );
 
   const onPointerLeave = useCallback(() => {
+    isHoveredRef.current = false;
+    rectRef.current = null;
     if (rafRef.current !== null) {
       window.cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
     const el = ref.current;
     if (el) {
-      el.style.removeProperty('--mx');
-      el.style.removeProperty('--my');
+      el.style.removeProperty('--mx-px');
+      el.style.removeProperty('--my-px');
     }
   }, []);
 
   useEffect(() => {
+    const onScrollOrResize = () => {
+      if (isHoveredRef.current || rectRef.current !== null) {
+        invalidateRect();
+      }
+    };
+    window.addEventListener('scroll', onScrollOrResize, { passive: true, capture: true });
+    window.addEventListener('resize', onScrollOrResize, { passive: true });
     return () => {
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
       if (rafRef.current !== null) {
         window.cancelAnimationFrame(rafRef.current);
       }
     };
-  }, []);
+  }, [invalidateRect]);
 
-  return { ref, onPointerMove, onPointerLeave };
+  return { ref, onPointerEnter, onPointerMove, onPointerLeave };
 }
 
 /**

@@ -133,6 +133,7 @@ export interface ProfileData {
   resumeUrl: string;
   resumeLocalPath: string;
   fullPortfolioUrl?: string;
+  hasCompiledPortfolioPdf?: boolean;
   email: string;
   linkedinUrl: string;
   githubUrl?: string;
@@ -169,6 +170,7 @@ export interface ProjectModalProps {
   theme?: StationId;
   stationProjects?: Project[];
   onSelectProject?: (project: Project) => void;
+  suspendEscape?: boolean;
 }
 
 export interface StationViewProps {

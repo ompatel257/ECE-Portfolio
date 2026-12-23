@@ -110,6 +110,7 @@ const FlagshipTimerCard = memo(function FlagshipTimerCard({
   return (
     <motion.article
       ref={assignCardRef}
+      onPointerEnter={pointerSheen.onPointerEnter}
       onPointerMove={pointerSheen.onPointerMove}
       onPointerLeave={pointerSheen.onPointerLeave}
       initial={{ opacity: 0, y: 14 }}
@@ -291,6 +292,7 @@ const SchematicModuleCard = memo(function SchematicModuleCard({
   return (
     <motion.article
       ref={assignCardRef}
+      onPointerEnter={pointerSheen.onPointerEnter}
       onPointerMove={pointerSheen.onPointerMove}
       onPointerLeave={pointerSheen.onPointerLeave}
       initial={{ opacity: 0, y: 14 }}
