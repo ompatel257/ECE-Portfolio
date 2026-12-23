@@ -1091,7 +1091,6 @@ export const PROJECTS: Project[] = [
       },
       {
         youtubeId: 'SJWLXNqXoqo',
-        rotateDeg: -90,
         title: 'ECE 2035 Demo P2-2 Baseline',
         caption: 'Core conveyor belt loop, composite package validation, 11x11 sprites, and non-blocking SFX.',
         durationLabel: 'YouTube',
