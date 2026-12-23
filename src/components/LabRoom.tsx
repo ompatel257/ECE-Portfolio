@@ -25,6 +25,12 @@ export interface RoomTransition {
   reducedMotion: boolean;
 }
 
+/** Adds an optional preload hook to the shared props without touching types/portfolio.ts. */
+export type LabRoomSceneProps = LabRoomProps & {
+  /** Called on pointer enter and focus, so App can fetch the station's chunk before the click. */
+  onHoverStation?: (station: StationId) => void;
+};
+
 /* ------------------------------------------------------------------ */
 /* Projection: 2:1 dimetric. World units -> SVG pixels.                */
 /* +x runs down-right, +y runs down-left, +z runs up.                  */
@@ -95,6 +101,8 @@ interface StationScene {
   hud: 'above' | 'below';
   /** Route of the floor trace that links the hub to this station. */
   trace: readonly Vec3[];
+  /** Artwork that rises past the hit target, such as the task lamp. */
+  overhang?: Extent;
 }
 
 const SCENES: readonly StationScene[] = [
@@ -104,7 +112,7 @@ const SCENES: readonly StationScene[] = [
     fallbackLabel: 'Mission Control',
     accent: '#38BDF8',
     focal: [1, 5.6, 2.3],
-    zoom: 2.7,
+    zoom: 2,
     extents: [
       [0.4, 3.3, 0, 2.2, 4.8, 1.35],
       [0.8, 3.5, 1.35, 0.3, 4.3, 1.65],
@@ -125,7 +133,7 @@ const SCENES: readonly StationScene[] = [
     fallbackLabel: 'Silicon Fab',
     accent: '#D4AF37',
     focal: [5.5, 8.8, 1.4],
-    zoom: 2.7,
+    zoom: 2,
     extents: [
       [3.75, 7.5, 0, 4.3, 2.4, 1.35],
       [4.05, 7.6, 1.3, 2.1, 0.7, 1],
@@ -143,7 +151,7 @@ const SCENES: readonly StationScene[] = [
     fallbackLabel: 'Lab Bench',
     accent: '#4ADE80',
     focal: [8.2, 1.8, 1.95],
-    zoom: 2.9,
+    zoom: 2,
     extents: [
       [6.9, 0.7, 0, 4.7, 2.1, 1.35],
       [7.3, 1, 1.3, 3.5, 0.8, 1.25],
@@ -162,7 +170,7 @@ const SCENES: readonly StationScene[] = [
     fallbackLabel: 'Datasheet',
     accent: '#FF4F00',
     focal: [10.7, 6.7, 1.65],
-    zoom: 2.7,
+    zoom: 2,
     extents: [
       [9.25, 5.35, 0, 3.5, 2.7, 1.15],
       [9.25, 5.35, 1.15, 3.5, 0.1, 1.05],
@@ -177,6 +185,7 @@ const SCENES: readonly StationScene[] = [
       [8.6, 6.4, 0],
       [9.5, 6.4, 0],
     ],
+    overhang: [9.5, 5.5, 2.15, 1.2, 0.6, 1.5],
   },
   {
     id: 'corkboard',
@@ -184,7 +193,7 @@ const SCENES: readonly StationScene[] = [
     fallbackLabel: 'Corkboard',
     accent: '#D97706',
     focal: [3.7, 0.1, 2.6],
-    zoom: 2.6,
+    zoom: 2,
     extents: [[1.5, 0, 1.5, 4.4, 0.12, 2.2]],
     layer: 1,
     hud: 'below',
@@ -205,13 +214,23 @@ const labelFor = (scene: StationScene) => META_BY_ID.get(scene.id)?.label ?? sce
 const codeFor = (scene: StationScene) => META_BY_ID.get(scene.id)?.code ?? scene.code;
 const countText = (count: number) => `${count} ${count === 1 ? 'project' : 'projects'}`;
 
-interface Outline {
-  points: string;
-  box: { x: number; y: number; w: number; h: number };
+interface Crop {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
-/** Convex hull of a station's projected volumes: hit target, focus ring and crop box. */
-function outlineOf(extents: readonly Extent[]): Outline {
+interface Outline {
+  points: string;
+  /** Bounds of the hit target. Anchors the HUD. */
+  box: Crop;
+  /** Bounds of the station's GPU layer. Larger, because paint containment clips anything outside it. */
+  crop: Crop;
+}
+
+/** Convex hull of projected volumes, in drawing order. */
+function hullOf(extents: readonly Extent[]): Vec2[] {
   const pts: Vec2[] = extents
     .flatMap(([x, y, z, w, d, h]) =>
       [0, 1].flatMap((i) =>
@@ -237,42 +256,76 @@ function outlineOf(extents: readonly Extent[]): Outline {
     return chain.slice(0, -1);
   };
 
-  const hull = [...half(pts), ...half([...pts].reverse())];
-  const xs = hull.map((p) => p[0]);
-  const ys = hull.map((p) => p[1]);
-  const pad = 30;
+  return [...half(pts), ...half([...pts].reverse())];
+}
+
+function boundsOf(points: readonly Vec2[], pad: number): Crop {
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
   const x = Math.min(...xs) - pad;
   const y = Math.min(...ys) - pad;
-  return {
-    points: hull.map((p) => p.join(',')).join(' '),
-    box: { x, y, w: Math.max(...xs) + pad - x, h: Math.max(...ys) + pad - y },
-  };
+  return { x, y, w: Math.max(...xs) + pad - x, h: Math.max(...ys) + pad - y };
 }
 
 const OUTLINES: ReadonlyMap<StationId, Outline> = new Map(
-  SCENES.map((scene): [StationId, Outline] => [scene.id, outlineOf(scene.extents)])
+  SCENES.map((scene): [StationId, Outline] => {
+    const hull = hullOf(scene.extents);
+    return [
+      scene.id,
+      {
+        points: hull.map((p) => p.join(',')).join(' '),
+        box: boundsOf(hull, 30),
+        crop: boundsOf(scene.overhang ? [...hull, ...hullOf([scene.overhang])] : hull, 30),
+      },
+    ];
+  })
 );
 
-const EMPTY_OUTLINE: Outline = { points: '', box: { x: 0, y: 0, w: VIEW_W, h: VIEW_H } };
+const FULL_VIEW: Crop = { x: 0, y: 0, w: VIEW_W, h: VIEW_H };
+const EMPTY_OUTLINE: Outline = { points: '', box: FULL_VIEW, crop: FULL_VIEW };
 const outlineFor = (id: StationId) => OUTLINES.get(id) ?? EMPTY_OUTLINE;
+
+const viewBoxOf = ({ x, y, w, h }: Crop) => `${x} ${y} ${w} ${h}`;
+
+/** Places one crop inside another as percentages, so layers scale with the stage. */
+const placeIn = (inner: Crop, outer: Crop): CSSProperties => ({
+  left: `${((inner.x - outer.x) / outer.w) * 100}%`,
+  top: `${((inner.y - outer.y) / outer.h) * 100}%`,
+  width: `${(inner.w / outer.w) * 100}%`,
+  height: `${(inner.h / outer.h) * 100}%`,
+});
 
 const pctX = (n: number) => `${round((n / VIEW_W) * 100)}%`;
 const pctY = (n: number) => `${round((n / VIEW_H) * 100)}%`;
 
-type CameraPose = { scale: number; x: string; y: string };
+/* ------------------------------------------------------------------ */
+/* Camera                                                              */
+/*                                                                     */
+/* The pose is one `transform` string in px. Both details matter:      */
+/* Framer only hands `transform` and `opacity` to the browser's own    */
+/* animation engine (x / y / scale run in JS every frame), and         */
+/* Chromium will not composite transform keyframes that contain %.     */
+/* ------------------------------------------------------------------ */
 
-const CAMERA_HOME: CameraPose = { scale: 1, x: '0%', y: '0%' };
+const STAGE_RATIO = VIEW_W / VIEW_H;
+const CAMERA_SECONDS = 0.36;
+const CAMERA_HOME = 'translate3d(0px, 0px, 0px) scale(1)';
+const CAMERA_ARRIVING = 'translate3d(0px, 0px, 0px) scale(0.98)';
 
-/** Camera pose that centres a station. Percentages keep it resolution independent. */
-function cameraAt(id: NavDestination | null | undefined): CameraPose {
+/** Same arithmetic as the stage's CSS width, for the first render before it exists. */
+function estimateStageWidth(): number {
+  const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  return Math.min(document.documentElement.clientWidth, (window.innerHeight - 5 * rem) * STAGE_RATIO);
+}
+
+function cameraAt(id: NavDestination | null | undefined, stageWidth: number): string {
   const scene = SCENES.find((s) => s.id === id);
   if (!scene) return CAMERA_HOME;
   const [fx, fy] = project(scene.focal);
-  return {
-    scale: scene.zoom,
-    x: `${round((0.5 - fx / VIEW_W) * scene.zoom * 100)}%`,
-    y: `${round((0.5 - fy / VIEW_H) * scene.zoom * 100)}%`,
-  };
+  const pxPerUnit = (stageWidth / VIEW_W) * scene.zoom;
+  const x = round((VIEW_W / 2 - fx) * pxPerUnit);
+  const y = round((VIEW_H / 2 - fy) * pxPerUnit);
+  return `translate3d(${x}px, ${y}px, 0px) scale(${scene.zoom})`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -391,7 +444,6 @@ const MissionArt = memo(function MissionArt() {
           <text x={4} y={32}>$ pkt 0x3F2A</text>
           <text x={4} y={40} fill="#94A3B8">crc pass</text>
           <text x={4} y={49}>$</text>
-          <rect className="lab-cursor" x={10} y={44} width={4} height={6} fill="#38BDF8" />
         </g>
       </Monitor>
       <Monitor y={5.7}>
@@ -400,7 +452,7 @@ const MissionArt = memo(function MissionArt() {
           <path d="M4 50C24 49 40 40 56 24S80 10 91 9" stroke="#38BDF8" strokeWidth={1.8} />
           <path d="M4 50C22 50 44 46 60 36S82 26 91 25" stroke="#38BDF8" strokeOpacity={0.45} strokeDasharray="3 2.4" strokeWidth={1} />
         </g>
-        <circle className="lab-pulse" cx={56} cy={24} r={2.8} fill="#F8FAFC" />
+        <circle cx={56} cy={24} r={2.8} fill="#4F8FB0" />
         <g style={MONO} fontSize={5.4} fill="#BAE6FD">
           <text x={5} y={10}>ALT 128.4</text>
           <text x={5} y={18}>VEL 2.31</text>
@@ -452,6 +504,9 @@ const PCB_TRACES = [
   'M59 47V54L72 64H88',
 ];
 
+/** Lit copies of alternate traces, trimmed clear of the chip and vias they sit above. */
+const PCB_PULSES = 'M36 27H30L22 19H9M35 37H32L20 49V61M70 32H99M47 17V14L41 8M59 17V16L68 7M53 50V63';
+
 const PCB_VIAS: readonly Vec2[] = [
   [6, 19], [6, 38], [20, 64], [84, 6], [102, 32], [102, 49], [41, 5], [53, 5], [68, 5], [40, 66], [53, 66], [88, 64],
 ];
@@ -494,11 +549,6 @@ const SiliconArt = memo(function SiliconArt() {
             <path key={d} d={d} />
           ))}
         </g>
-        <g className="lab-pulse" stroke="#F1CF62" strokeWidth={1.7} strokeLinejoin="round">
-          {PCB_TRACES.filter((_, i) => i % 2 === 0).map((d) => (
-            <path key={d} d={d} />
-          ))}
-        </g>
         <g fill="#0B0E14" stroke="#D4AF37" strokeWidth={1.3}>
           {PCB_VIAS.map(([x, y]) => (
             <circle key={`${x}-${y}`} cx={x} cy={y} r={2} />
@@ -531,8 +581,7 @@ const SiliconArt = memo(function SiliconArt() {
           <rect x={12} y={53} width={3} height={3} />
           <rect x={18} y={53} width={3} height={3} />
         </g>
-        <circle className="lab-blink" cx={52} cy={19} r={7} fill="#4ADE80" opacity={0.3} />
-        <circle className="lab-blink" cx={52} cy={19} r={3} fill="#86EFAC" />
+        <circle cx={52} cy={19} r={3} fill="#2F7A50" />
       </g>
       <Box at={[6.97, 8.9, 1.385]} size={[0.44, 0.44, 0.08]} shade={{ top: '#3C4656', front: '#1A212C', side: '#12171F' }} />
       <Wire from={[6.5, 8.9, 1.36]} to={[6.26, 9, 1.4]} lift={12} color="#475569" width={2.4} />
@@ -595,13 +644,13 @@ const LabBenchArt = memo(function LabBenchArt() {
       <Box at={[9.15, 2.08, 1.31]} size={[1.75, 0.56, 0.08]} shade={{ top: '#DADFDC', front: '#A5ACA9', side: '#838A88' }} />
       <g transform={onTop(9.15, 2.08, 1.392)}>
         <path d="M4 5H84M4 9H84M4 19H84M4 23H84" stroke="#8D9693" strokeWidth={1.4} strokeDasharray="1.4 2.2" />
-        <path d="M3 2.200H85" stroke="#EF4444" strokeWidth={0.8} />
-        <path d="M3 25.800H85" stroke="#3B82F6" strokeWidth={0.8} />
+        <path d="M3 2.2H85" stroke="#EF4444" strokeWidth={0.8} />
+        <path d="M3 25.8H85" stroke="#3B82F6" strokeWidth={0.8} />
       </g>
       <Box at={[9.65, 2.22, 1.395]} size={[0.62, 0.26, 0.07]} shade={{ top: '#0E7490', front: '#0A4F63', side: '#083D4D' }} />
       <g transform={onTop(9.65, 2.22, 1.467)}>
         <rect x={9} y={3} width={8} height={7} fill="#0A0D12" />
-        <circle className="lab-blink" cx={25} cy={6} r={2} fill="#FDE68A" />
+        <circle cx={25} cy={6} r={2} fill="#8A7A3A" />
       </g>
       <Wire from={[10.35, 2.25, 1.4]} to={[10.7, 2.5, 1.4]} lift={13} color="#FBBF24" />
       <Wire from={[10.3, 2.45, 1.4]} to={[10.6, 2.2, 1.4]} lift={16} color="#4ADE80" />
@@ -615,85 +664,128 @@ const LabBenchArt = memo(function LabBenchArt() {
   );
 });
 
-/** Live scope trace. Skewed onto the instrument's front face with CSS, drawn once if motion is reduced. */
-function ScopeCanvas({ still, box }: { still: boolean; box: Outline['box'] }) {
+const SCOPE_W = 290;
+const SCOPE_H = 272;
+/** 60 Hz cadence. The slack keeps a 60 Hz display from missing every other frame. */
+const SCOPE_FRAME_MS = 1000 / 60 - 2;
+
+interface ScopeTrace {
+  color: string;
+  wavelength: number;
+  /** Canvas px per second. */
+  speed: number;
+  path: Path2D;
+}
+
+/** A sine one wavelength longer than the screen. Sliding it left animates the phase with no maths per frame. */
+function scopeTrace(color: string, mid: number, amp: number, cycles: number, speed: number): ScopeTrace {
+  const wavelength = SCOPE_W / cycles;
+  const path = new Path2D();
+  for (let x = 0; x <= SCOPE_W + wavelength + 4; x += 4) {
+    const y = SCOPE_H * (mid + Math.sin((x / wavelength) * Math.PI * 2) * amp);
+    if (x === 0) path.moveTo(x, y);
+    else path.lineTo(x, y);
+  }
+  return { color, wavelength, speed, path };
+}
+
+/** Dark screen and 8x6 graticule, drawn once and then copied. */
+function scopeBackdrop(): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = SCOPE_W;
+  canvas.height = SCOPE_H;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) return canvas;
+  ctx.fillStyle = '#06140D';
+  ctx.fillRect(0, 0, SCOPE_W, SCOPE_H);
+  ctx.strokeStyle = '#1B4030';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (let i = 1; i < 8; i += 1) {
+    ctx.moveTo((SCOPE_W / 8) * i, 0);
+    ctx.lineTo((SCOPE_W / 8) * i, SCOPE_H);
+  }
+  for (let i = 1; i < 6; i += 1) {
+    ctx.moveTo(0, (SCOPE_H / 6) * i);
+    ctx.lineTo(SCOPE_W, (SCOPE_H / 6) * i);
+  }
+  ctx.stroke();
+  return canvas;
+}
+
+const SCOPE_ORIGIN = project([SCOPE_SCREEN.x, SCOPE_SCREEN.y + 0.005, SCOPE_SCREEN.z]);
+const SCOPE_CROP: Crop = {
+  x: SCOPE_ORIGIN[0],
+  y: SCOPE_ORIGIN[1],
+  w: SCOPE_SCREEN.w * UNIT,
+  h: SCOPE_SCREEN.h * UNIT_Z,
+};
+
+/**
+ * Live scope trace, skewed onto the instrument's front face with CSS.
+ * The loop stops as soon as the room starts leaving or the tab is hidden.
+ */
+const ScopeCanvas = memo(function ScopeCanvas({ still, running, within }: { still: boolean; running: boolean; within: Crop }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const [left, top] = project([SCOPE_SCREEN.x, SCOPE_SCREEN.y + 0.005, SCOPE_SCREEN.z]);
 
   useEffect(() => {
-    const canvas = ref.current;
-    const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx) return undefined;
-    const W = canvas.width;
-    const H = canvas.height;
-    let frame = 0;
+    const ctx = ref.current?.getContext('2d', { alpha: false });
+    if (!ctx || !running) return undefined;
 
-    const trace = (color: string, mid: number, amp: number, cycles: number, phase: number) => {
-      ctx.beginPath();
-      for (let x = 0; x <= W; x += 3) {
-        const y = mid + Math.sin((x / W) * cycles * Math.PI * 2 + phase) * amp;
-        if (x === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.strokeStyle = color;
-      ctx.globalAlpha = 0.25;
-      ctx.lineWidth = 13;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-      ctx.lineWidth = 5;
-      ctx.stroke();
-    };
+    const backdrop = scopeBackdrop();
+    const traces = [
+      scopeTrace('#FBBF24', 0.72, 0.13, 1.5, 52),
+      scopeTrace('#4ADE80', 0.36, 0.23, 2.5, 63),
+    ];
+    ctx.lineWidth = 6;
+    ctx.lineJoin = 'round';
 
     const draw = (ms: number) => {
-      const t = ms / 1000;
-      ctx.fillStyle = '#06140D';
-      ctx.fillRect(0, 0, W, H);
-      ctx.strokeStyle = '#1B4030';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      for (let i = 1; i < 8; i += 1) {
-        ctx.moveTo((W / 8) * i, 0);
-        ctx.lineTo((W / 8) * i, H);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(backdrop, 0, 0);
+      for (const trace of traces) {
+        ctx.setTransform(1, 0, 0, 1, -(((ms / 1000) * trace.speed) % trace.wavelength), 0);
+        ctx.strokeStyle = trace.color;
+        ctx.stroke(trace.path);
       }
-      for (let i = 1; i < 6; i += 1) {
-        ctx.moveTo(0, (H / 6) * i);
-        ctx.lineTo(W, (H / 6) * i);
-      }
-      ctx.stroke();
-      trace('#FBBF24', H * 0.72, H * 0.13, 1.5, t * 1.7);
-      trace('#4ADE80', H * 0.36, H * 0.23, 2.5, t * 3.4);
     };
 
     if (still) {
       draw(0);
       return undefined;
     }
+
+    let frame = 0;
+    let last = Number.NEGATIVE_INFINITY;
     const loop = (ms: number) => {
-      draw(ms);
       frame = requestAnimationFrame(loop);
+      if (ms - last < SCOPE_FRAME_MS) return;
+      last = ms;
+      draw(ms);
     };
-    frame = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(frame);
-  }, [still]);
+    const sync = () => {
+      cancelAnimationFrame(frame);
+      if (!document.hidden) frame = requestAnimationFrame(loop);
+    };
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [still, running]);
 
   return (
     <canvas
       ref={ref}
-      width={290}
-      height={272}
+      width={SCOPE_W}
+      height={SCOPE_H}
       aria-hidden="true"
       className="absolute"
-      style={{
-        left: `${((left - box.x) / box.w) * 100}%`,
-        top: `${((top - box.y) / box.h) * 100}%`,
-        width: `${((SCOPE_SCREEN.w * UNIT) / box.w) * 100}%`,
-        height: `${((SCOPE_SCREEN.h * UNIT_Z) / box.h) * 100}%`,
-        transformOrigin: '0 0',
-        transform: 'skewY(26.565deg)',
-      }}
+      style={{ ...placeIn(SCOPE_CROP, within), transformOrigin: '0 0', transform: 'skewY(26.565deg)' }}
     />
   );
-}
+});
 
 /* ------------------------------------------------------------------ */
 /* STA-04 Datasheet                                                    */
@@ -754,7 +846,7 @@ const DatasheetArt = memo(function DatasheetArt() {
         <rect x={17} y={85} width={94} height={7} fill="#111111" />
         {/* Steel rule and orange marker */}
         <rect x={22} y={126} width={112} height={10} fill="#D9DDDD" stroke="#69737C" strokeWidth={0.7} />
-        <path d="M26 128.500H130" stroke="#3A444D" strokeWidth={4} strokeDasharray="0.7 3.3" />
+        <path d="M26 128.5H130" stroke="#3A444D" strokeWidth={4} strokeDasharray="0.7 3.3" />
         <g transform="rotate(-24 146 112)">
           <rect x={128} y={109} width={27} height={6.5} rx={1.5} fill="#FF4F00" />
           <rect x={155} y={109} width={9} height={6.5} rx={1.5} fill="#B93800" />
@@ -856,6 +948,158 @@ const ART: Record<StationId, () => ReactNode> = {
 };
 
 /* ------------------------------------------------------------------ */
+/* Rim light: strokes traced around each station's solids and placed   */
+/* behind the artwork, so only the outer edge shows. No filters.       */
+/* ------------------------------------------------------------------ */
+
+const solid = (...extent: Extent) =>
+  `M${hullOf([extent]).map((p) => p.join(' ')).join('L')}Z`;
+
+const LAMP_ELBOW = project([9.5, 5.5, 3.35]);
+const LAMP_HEAD = project([10.5, 5.9, 3.45]);
+
+const RIMS: Record<StationId, string> = {
+  'mission-control': [
+    solid(0.5, 3.4, 0, 0.1, 4.6, 1.25),
+    solid(0.6, 3.4, 0, 1.8, 1.15, 1.25),
+    solid(0.6, 7.88, 0, 1.8, 0.12, 1.25),
+    solid(0.45, 3.35, 1.25, 2.1, 4.7, 0.1),
+    solid(0.95, 3.55, 1.7, 0.1, 2, 1.28),
+    solid(0.95, 5.7, 1.7, 0.1, 2, 1.28),
+  ].join(''),
+  'silicon-fab': [
+    solid(3.9, 7.65, 0, 0.14, 0.14, 1.2),
+    solid(7.75, 7.65, 0, 0.14, 0.14, 1.2),
+    solid(3.9, 9.6, 0, 0.14, 0.14, 1.2),
+    solid(7.75, 9.6, 0, 0.14, 0.14, 1.2),
+    solid(3.9, 7.65, 0.28, 4, 2.05, 0.06),
+    solid(3.8, 7.55, 1.2, 4.2, 2.3, 0.1),
+    solid(4.1, 7.65, 1.3, 1, 0.5, 0.58),
+    solid(6.85, 7.68, 1.36, 0.13, 0.13, 0.85),
+    solid(6.78, 7.68, 1.9, 0.28, 0.5, 0.2),
+  ].join(''),
+  'lab-bench': [
+    solid(7, 0.8, 0, 4.5, 0.1, 1.2),
+    solid(7.05, 0.9, 0, 0.12, 1.7, 1.2),
+    solid(10, 0.9, 0, 1.4, 1.7, 1.2),
+    solid(6.95, 0.75, 1.2, 4.6, 2, 0.1),
+    solid(7.35, 1, 1.32, 1.9, 0.8, 1.2),
+    solid(9.65, 1.05, 1.32, 1.15, 0.75, 0.82),
+  ].join(''),
+  datasheet: [
+    ...[9.45, 12.4].flatMap((x) => [
+      solid(x, 5.5, 0, 0.14, 0.14, 1.95),
+      solid(x, 5.64, 0.3, 0.14, 2.1, 0.1),
+      solid(x, 7.7, 0, 0.14, 0.14, 1.12),
+    ]),
+    `${line(
+      [BOARD.x, BOARD.y, BOARD.zBack],
+      [BOARD.X, BOARD.y, BOARD.zBack],
+      [BOARD.X, BOARD.Y, BOARD.zFront],
+      [BOARD.X, BOARD.Y, BOARD.zFront - 0.09],
+      [BOARD.x, BOARD.Y, BOARD.zFront - 0.09]
+    )}Z`,
+    `${line([9.5, 5.5, 2.15], [9.5, 5.5, 3.35])}L${LAMP_HEAD.join(' ')}L${LAMP_ELBOW.join(' ')}`,
+  ].join(''),
+  corkboard: solid(1.5, 0, 1.5, 4.4, 0.12, 2.2),
+};
+
+const RIM_BANDS: readonly { width: number; opacity: number }[] = [
+  { width: 34, opacity: 0.05 },
+  { width: 27, opacity: 0.06 },
+  { width: 20, opacity: 0.08 },
+  { width: 14, opacity: 0.11 },
+  { width: 9, opacity: 0.16 },
+  { width: 4, opacity: 1 },
+];
+
+const RimLight = memo(function RimLight({ id, accent, crop }: { id: StationId; accent: string; crop: Crop }) {
+  return (
+    <svg viewBox={viewBoxOf(crop)} aria-hidden="true" className="absolute inset-0 h-full w-full">
+      <g fill="none" stroke={accent} strokeLinejoin="round">
+        {RIM_BANDS.map(({ width, opacity }) => (
+          <path key={width} d={RIMS[id]} strokeWidth={width} opacity={opacity} />
+        ))}
+      </g>
+    </svg>
+  );
+});
+
+/* ------------------------------------------------------------------ */
+/* Ambient lights                                                      */
+/*                                                                     */
+/* Each is its own tiny SVG whose opacity animates on the compositor.  */
+/* Left inside the artwork, one blinking LED would repaint a whole     */
+/* station or the whole room.                                          */
+/* ------------------------------------------------------------------ */
+
+const around = (at: Vec3, rx: number, ry = rx): Crop => {
+  const [x, y] = project(at);
+  return { x: x - rx, y: y - ry, w: rx * 2, h: ry * 2 };
+};
+
+function Ambient({ crop, within, motionClass, children }: { crop: Crop; within: Crop; motionClass: string; children: ReactNode }) {
+  return (
+    <svg viewBox={viewBoxOf(crop)} aria-hidden="true" className={`lab-ambient absolute ${motionClass}`} style={placeIn(crop, within)}>
+      {children}
+    </svg>
+  );
+}
+
+const MissionAmbient = memo(function MissionAmbient({ within }: { within: Crop }) {
+  return (
+    <>
+      <Ambient crop={around([1.055, 5.24, 1.97], 8)} within={within} motionClass="lab-cursor">
+        <rect transform={onSide(1.055, 5.48, 2.91)} x={10} y={44} width={4} height={6} fill="#38BDF8" />
+      </Ambient>
+      <Ambient crop={around([1.055, 6.51, 2.43], 8)} within={within} motionClass="lab-pulse">
+        <circle transform={onSide(1.055, 7.63, 2.91)} cx={56} cy={24} r={2.8} fill="#F8FAFC" />
+      </Ambient>
+    </>
+  );
+});
+
+const PCB_CROP = boundsOf(hullOf([[4.1, 8.35, 1.392, 2.16, 1.4, 0]]), 0);
+
+const SiliconAmbient = memo(function SiliconAmbient({ within }: { within: Crop }) {
+  return (
+    <>
+      <Ambient crop={PCB_CROP} within={within} motionClass="lab-pulse">
+        <path transform={onTop(4.1, 8.35, 1.392)} d={PCB_PULSES} fill="none" stroke="#F1CF62" strokeWidth={1.7} strokeLinejoin="round" />
+      </Ambient>
+      <Ambient crop={around([7.54, 8.73, 1.382], 14, 9)} within={within} motionClass="lab-blink">
+        <g transform={onTop(6.5, 8.35, 1.382)}>
+          <circle cx={52} cy={19} r={7} fill="#4ADE80" opacity={0.35} />
+          <circle cx={52} cy={19} r={3} fill="#86EFAC" />
+        </g>
+      </Ambient>
+    </>
+  );
+});
+
+const LabBenchAmbient = memo(function LabBenchAmbient({ within }: { within: Crop }) {
+  return (
+    <Ambient crop={around([10.15, 2.34, 1.467], 6)} within={within} motionClass="lab-blink">
+      <circle transform={onTop(9.65, 2.22, 1.467)} cx={25} cy={6} r={2} fill="#FDE68A" />
+    </Ambient>
+  );
+});
+
+const RACK_LED_CROP = boundsOf([project([1.305, 0.8, 2.9]), project([1.305, 0.8, 0.98])], 6);
+
+const RackAmbient = memo(function RackAmbient() {
+  return (
+    <Ambient crop={RACK_LED_CROP} within={FULL_VIEW} motionClass="lab-blink">
+      <g transform={onSide(1.305, 2, 3.2)} fill="#7DD3FC">
+        {[0, 3, 6].map((i) => (
+          <circle key={i} cx={60} cy={15 + i * 16} r={1.7} />
+        ))}
+      </g>
+    </Ambient>
+  );
+});
+
+/* ------------------------------------------------------------------ */
 /* Room shell                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -950,6 +1194,20 @@ const RoomShell = memo(function RoomShell() {
       <ContactShadow x={7} y={0.8} w={4.5} d={1.9} />
       <ContactShadow x={9.4} y={5.5} w={3.2} d={2.4} />
 
+      {/* Copper nets running from the hub chip to each station */}
+      <g fill="none" stroke="#6B5A2A" strokeWidth={4} strokeLinejoin="round" strokeLinecap="round">
+        {SCENES.map((scene) => (
+          <path key={scene.id} d={line(...scene.trace)} />
+        ))}
+      </g>
+      <g transform={onTop(5.3, 3.6, 0)}>
+        <path d="M8 -4V74M24 -4V74M40 -4V74M56 -4V74M72 -4V74M-4 10H84M-4 27H84M-4 43H84M-4 60H84" stroke="#8A7434" strokeWidth={4} />
+        <rect width={80} height={70} fill="#131B28" stroke="#4A5A74" strokeWidth={1.4} />
+        <circle cx={10} cy={60} r={3.5} fill="none" stroke="#8C9CB5" strokeWidth={1.4} />
+        <text x={40} y={34} textAnchor="middle" fontSize={15} fontWeight={700} fill="#A9B8CE" style={MONO}>EE LAB</text>
+        <text x={40} y={49} textAnchor="middle" fontSize={9} fill="#7F8FA8" style={MONO}>REV 2</text>
+      </g>
+
       {/* Whiteboard with a Bode sketch */}
       <g transform={onSide(0.02, 10.6, 3.2)} opacity={0.8}>
         <rect width={96} height={70} fill="#8D9AAA" />
@@ -969,7 +1227,7 @@ const RoomShell = memo(function RoomShell() {
             <rect width={59} height={12.5} fill="#1C2533" />
             <path d="M4 4H34M4 8H34" stroke="#3A475B" strokeWidth={1.3} />
             <circle cx={46} cy={6} r={1.6} fill={i % 4 === 2 ? '#FBBF24' : '#22C55E'} />
-            <circle className={i % 3 === 0 ? 'lab-blink' : undefined} cx={52} cy={6} r={1.6} fill="#38BDF8" />
+            <circle cx={52} cy={6} r={1.6} fill={i % 3 === 0 ? '#1B5674' : '#38BDF8'} />
           </g>
         ))}
       </g>
@@ -1009,91 +1267,96 @@ const RoomShell = memo(function RoomShell() {
   );
 });
 
-/** The floor is a circuit board: every station is a net, and the live one lights up. */
-function FloorNets({ lit }: { lit: StationId | null }) {
+const NETS: readonly { id: StationId; accent: string; d: string; crop: Crop }[] = SCENES.map((scene) => ({
+  id: scene.id,
+  accent: scene.accent,
+  d: line(...scene.trace),
+  crop: boundsOf(scene.trace.map(project), 6),
+}));
+
+const NetLight = memo(function NetLight({ net, lit }: { net: (typeof NETS)[number]; lit: boolean }) {
   return (
-    <svg viewBox={`0 0 ${VIEW_W} ${VIEW_H}`} aria-hidden="true" className="absolute inset-0 h-full w-full">
-      <g fill="none" strokeLinejoin="round" strokeLinecap="round">
-        {SCENES.map((scene) => (
-          <path key={scene.id} d={line(...scene.trace)} stroke="#6B5A2A" strokeWidth={4} />
-        ))}
-        {SCENES.map((scene) => (
-          <path
-            key={scene.id}
-            d={line(...scene.trace)}
-            className={lit === scene.id ? 'lab-flow' : undefined}
-            stroke={scene.accent}
-            strokeWidth={4}
-            strokeDasharray="14 9"
-            style={{ opacity: lit === scene.id ? 1 : 0, transition: 'opacity 200ms ease-out' }}
-          />
-        ))}
-      </g>
-      <g transform={onTop(5.3, 3.6, 0)}>
-        <path d="M8 -4V74M24 -4V74M40 -4V74M56 -4V74M72 -4V74M-4 10H84M-4 27H84M-4 43H84M-4 60H84" stroke="#8A7434" strokeWidth={4} />
-        <rect width={80} height={70} fill="#131B28" stroke="#4A5A74" strokeWidth={1.4} />
-        <circle cx={10} cy={60} r={3.5} fill="none" stroke="#8C9CB5" strokeWidth={1.4} />
-        <text x={40} y={34} textAnchor="middle" fontSize={15} fontWeight={700} fill="#A9B8CE" style={MONO}>EE LAB</text>
-        <text x={40} y={49} textAnchor="middle" fontSize={9} fill="#7F8FA8" style={MONO}>REV 2</text>
-      </g>
-    </svg>
+    <div className="lab-fade absolute" style={{ ...placeIn(net.crop, FULL_VIEW), opacity: lit ? 1 : 0 }}>
+      <svg viewBox={viewBoxOf(net.crop)} aria-hidden="true" className={`h-full w-full ${lit ? 'lab-ambient lab-net' : ''}`}>
+        <path d={net.d} fill="none" stroke={net.accent} strokeWidth={4} strokeDasharray="14 9" strokeLinejoin="round" strokeLinecap="round" />
+      </svg>
+    </div>
   );
-}
+});
+
+/** The floor is a circuit board: every station is a net, and the live one lights up. */
+const FloorNets = memo(function FloorNets({ lit }: { lit: StationId | null }) {
+  return (
+    <>
+      {NETS.map((net) => (
+        <NetLight key={net.id} net={net} lit={lit === net.id} />
+      ))}
+    </>
+  );
+});
 
 /* ------------------------------------------------------------------ */
 /* Desktop scene                                                       */
 /* ------------------------------------------------------------------ */
 
+/* Everything that moves here is opacity or transform. Keep it that way: any other property repaints. */
 const SCENE_CSS = `
 .lab-hit{fill:transparent;stroke:transparent;stroke-width:3;stroke-linejoin:round;cursor:pointer;outline:none;pointer-events:all}
 .lab-hit:focus-visible{stroke:#F8FAFC}
-.lab-station{transition:transform 320ms cubic-bezier(.22,1,.36,1)}
-.lab-station>svg{transition:filter 240ms ease-out}
+.lab-stage,.lab-station{will-change:transform;contain:layout style paint}
+.lab-station{transition:transform 240ms cubic-bezier(.22,1,.36,1)}
+.lab-fade{will-change:opacity;transition:opacity 180ms ease-out}
 @keyframes lab-cursor{0%,55%{opacity:1}56%,100%{opacity:0}}
-@keyframes lab-blink{0%,60%{opacity:1}70%,90%{opacity:.18}100%{opacity:1}}
-@keyframes lab-pulse{0%,100%{opacity:.25}50%{opacity:1}}
-@keyframes lab-flow{to{stroke-dashoffset:-23}}
+@keyframes lab-blink{0%,60%{opacity:1}70%,90%{opacity:.1}100%{opacity:1}}
+@keyframes lab-pulse{0%,100%{opacity:.1}50%{opacity:1}}
+@keyframes lab-net{0%,100%{opacity:1}50%{opacity:.45}}
 .lab-cursor{animation:lab-cursor 1.1s linear infinite}
 .lab-blink{animation:lab-blink 1.6s ease-in-out infinite}
 .lab-pulse{animation:lab-pulse 2.8s ease-in-out infinite}
-.lab-flow{animation:lab-flow .7s linear infinite}
+.lab-net{animation:lab-net 1.1s ease-in-out infinite}
+.lab-exiting .lab-ambient{animation-play-state:paused}
 @media (prefers-reduced-motion:reduce){
-.lab-cursor,.lab-blink,.lab-pulse,.lab-flow{animation:none}
-.lab-station{transition:none}
+.lab-ambient{animation:none}
+.lab-station,.lab-fade{transition:none}
 }`;
 
-function StationLayer({ scene, lit, still }: { scene: StationScene; lit: boolean; still: boolean }) {
-  const { box } = outlineFor(scene.id);
+interface StationLayerProps {
+  scene: StationScene;
+  lit: boolean;
+  still: boolean;
+  running: boolean;
+}
+
+const StationLayer = memo(function StationLayer({ scene, lit, still, running }: StationLayerProps) {
+  const { crop } = outlineFor(scene.id);
   return (
     <div
       className="lab-station pointer-events-none absolute"
       style={{
-        left: pctX(box.x),
-        top: pctY(box.y),
-        width: pctX(box.w),
-        height: pctY(box.h),
+        ...placeIn(crop, FULL_VIEW),
         zIndex: scene.layer,
-        transform: lit && !still ? 'translate3d(0,-10px,0)' : 'translate3d(0,0,0)',
+        transform: lit && !still ? 'translate3d(0,-8px,0)' : 'translate3d(0,0,0)',
       }}
     >
-      <svg
-        viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`}
-        aria-hidden="true"
-        className="h-full w-full overflow-visible"
-        style={{
-          filter: lit
-            ? `drop-shadow(0 0 1.5px ${scene.accent}) drop-shadow(0 0 16px ${scene.accent}8C)`
-            : `drop-shadow(0 0 0 ${scene.accent}00) drop-shadow(0 0 0 ${scene.accent}00)`,
-        }}
-      >
+      <div className="lab-fade absolute inset-0" style={{ opacity: lit ? 1 : 0 }}>
+        <RimLight id={scene.id} accent={scene.accent} crop={crop} />
+      </div>
+      <svg viewBox={viewBoxOf(crop)} aria-hidden="true" className="absolute inset-0 h-full w-full">
         {ART[scene.id]()}
       </svg>
-      {scene.id === 'lab-bench' && <ScopeCanvas still={still} box={box} />}
+      {scene.id === 'mission-control' && <MissionAmbient within={crop} />}
+      {scene.id === 'silicon-fab' && <SiliconAmbient within={crop} />}
+      {scene.id === 'lab-bench' && (
+        <>
+          <ScopeCanvas still={still} running={running} within={crop} />
+          <LabBenchAmbient within={crop} />
+        </>
+      )}
     </div>
   );
-}
+});
 
-function StationHud({ scene, count, still }: { scene: StationScene; count: number; still: boolean }) {
+const StationHud = memo(function StationHud({ scene, count, still }: { scene: StationScene; count: number; still: boolean }) {
   const { box } = outlineFor(scene.id);
   const above = scene.hud === 'above';
   return (
@@ -1106,10 +1369,10 @@ function StationHud({ scene, count, still }: { scene: StationScene; count: numbe
       }}
     >
       <motion.div
-        initial={{ opacity: 0, y: still ? 0 : above ? 8 : -8 }}
-        animate={{ opacity: 1, y: 0 }}
+        initial={{ opacity: 0, transform: `translateY(${still ? 0 : above ? 8 : -8}px)` }}
+        animate={{ opacity: 1, transform: 'translateY(0px)' }}
         exit={{ opacity: 0 }}
-        transition={{ duration: 0.18, ease: EASE }}
+        transition={{ duration: 0.16, ease: EASE }}
         className="w-max max-w-[17rem] border border-[#334155] bg-[#0B0F17] px-3.5 py-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.55)]"
         style={{ borderTopColor: scene.accent, borderTopWidth: 2 }}
       >
@@ -1121,56 +1384,166 @@ function StationHud({ scene, count, still }: { scene: StationScene; count: numbe
       </motion.div>
     </div>
   );
-}
+});
 
-function RoomIntro() {
+const RoomIntro = memo(function RoomIntro() {
   return (
     <>
       <h1 className="font-display text-2xl font-semibold leading-tight text-[#F8FAFC] xl:text-3xl">{PROFILE.name}</h1>
       <p className="mt-1.5 line-clamp-4 text-sm leading-relaxed text-[#CBD5E1]">{PROFILE.headline}</p>
     </>
   );
+});
+
+interface HitTargetsProps {
+  projectCounts: Record<StationId, number>;
+  onHover: (id: StationId, over: boolean) => void;
+  onFocusChange: (id: StationId, focused: boolean) => void;
+  onSelect: (id: StationId) => void;
 }
 
-const INTRO_VARIANTS: Variants = {
-  enter: { opacity: 0 },
-  center: { opacity: 1, transition: { duration: 0.4, delay: 0.25 } },
-  exit: { opacity: 0, transition: { duration: 0.15 } },
-};
+/** Hit targets sit still while the artwork lifts, so the pointer never falls off a station. */
+const HitTargets = memo(function HitTargets({ projectCounts, onHover, onFocusChange, onSelect }: HitTargetsProps) {
+  const onKeyDown = (event: ReactKeyboardEvent, id: StationId) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    if (!event.repeat) onSelect(id);
+  };
 
-function IsometricRoom({ onSelectStation, activeStation, projectCounts }: LabRoomProps) {
-  const still = useReducedMotion() ?? false;
-  const present = useIsPresent();
+  return (
+    <svg
+      viewBox={viewBoxOf(FULL_VIEW)}
+      role="group"
+      aria-label="Lab stations"
+      className="pointer-events-none absolute inset-0 z-10 h-full w-full overflow-visible"
+    >
+      {SCENES.map((scene) => (
+        <polygon
+          key={scene.id}
+          data-station={scene.id}
+          className="lab-hit"
+          points={outlineFor(scene.id).points}
+          role="button"
+          tabIndex={0}
+          aria-label={`Open ${labelFor(scene)}, ${codeFor(scene)}, ${countText(projectCounts[scene.id])}`}
+          onPointerEnter={() => onHover(scene.id, true)}
+          onPointerLeave={() => onHover(scene.id, false)}
+          onFocus={() => onFocusChange(scene.id, true)}
+          onBlur={() => onFocusChange(scene.id, false)}
+          onClick={() => onSelect(scene.id)}
+          onKeyDown={(event) => onKeyDown(event, scene.id)}
+        />
+      ))}
+    </svg>
+  );
+});
+
+interface StationStageProps {
+  onSelectStation: (station: StationId) => void;
+  onHoverStation?: (station: StationId) => void;
+  projectCounts: Record<StationId, number>;
+  still: boolean;
+  present: boolean;
+}
+
+/** Owns hover and focus, so neither one re-renders the camera, the shell or the intro. */
+const StationStage = memo(function StationStage({ onSelectStation, onHoverStation, projectCounts, still, present }: StationStageProps) {
   const [hovered, setHovered] = useState<StationId | null>(null);
   const [focused, setFocused] = useState<StationId | null>(null);
   const lit = hovered ?? focused;
   const litScene = present ? SCENES.find((s) => s.id === lit) : undefined;
 
-  const cameraVariants = useMemo<Variants>(
-    () => ({
-      enter: still ? CAMERA_HOME : activeStation ? cameraAt(activeStation) : { ...CAMERA_HOME, scale: 0.97 },
-      center: { ...CAMERA_HOME, transition: { duration: still ? 0 : 0.85, ease: EASE } },
-      exit: (transition?: RoomTransition) => ({
-        ...(still || transition?.reducedMotion ? CAMERA_HOME : cameraAt(transition?.destination)),
-        transition: { duration: 0.85, ease: EASE },
-      }),
-    }),
-    [activeStation, still]
+  // While the camera flies, stations slide under a resting pointer. Those are not hovers.
+  const leaving = useRef(false);
+  useEffect(() => {
+    if (present && leaving.current) setHovered(null);
+    leaving.current = !present;
+  }, [present]);
+
+  const onHover = useCallback(
+    (id: StationId, over: boolean) => {
+      if (leaving.current) return;
+      if (over) onHoverStation?.(id);
+      setHovered((current) => (over ? id : current === id ? null : current));
+    },
+    [onHoverStation]
   );
 
-  const onKeyDown = useCallback(
-    (event: ReactKeyboardEvent, id: StationId) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-      event.preventDefault();
-      if (!event.repeat) onSelectStation(id);
+  const onFocusChange = useCallback(
+    (id: StationId, focusedNow: boolean) => {
+      if (leaving.current) return;
+      if (focusedNow) onHoverStation?.(id);
+      setFocused((current) => (focusedNow ? id : current === id ? null : current));
     },
-    [onSelectStation]
+    [onHoverStation]
   );
+
+  return (
+    <>
+      <FloorNets lit={lit} />
+      {SCENES.map((scene) => (
+        <StationLayer
+          key={scene.id}
+          scene={scene}
+          lit={lit === scene.id}
+          still={still}
+          running={scene.id === 'lab-bench' ? present : true}
+        />
+      ))}
+      <HitTargets
+        projectCounts={projectCounts}
+        onHover={onHover}
+        onFocusChange={onFocusChange}
+        onSelect={onSelectStation}
+      />
+      <AnimatePresence>
+        {litScene && (
+          <StationHud key={litScene.id} scene={litScene} count={projectCounts[litScene.id]} still={still} />
+        )}
+      </AnimatePresence>
+    </>
+  );
+});
+
+const INTRO_VARIANTS: Variants = {
+  enter: { opacity: 0 },
+  center: { opacity: 1, transition: { duration: 0.2, delay: 0.1 } },
+  exit: { opacity: 0, transition: { duration: 0.1 } },
+};
+
+const STAGE_STYLE = {
+  width: `min(100%, calc((100vh - 5rem) * ${STAGE_RATIO}))`,
+  aspectRatio: `${VIEW_W} / ${VIEW_H}`,
+};
+
+function IsometricRoom({ onSelectStation, onHoverStation, activeStation, projectCounts }: LabRoomSceneProps) {
+  const still = useReducedMotion() ?? false;
+  const present = useIsPresent();
+  const stageRef = useRef<HTMLDivElement>(null);
+
+  const cameraVariants = useMemo<Variants>(() => {
+    const transition = { duration: still ? 0 : CAMERA_SECONDS, ease: EASE };
+    return {
+      enter: {
+        transform: still ? CAMERA_HOME : activeStation ? cameraAt(activeStation, estimateStageWidth()) : CAMERA_ARRIVING,
+      },
+      center: { transform: CAMERA_HOME, transition },
+      exit: (route?: RoomTransition) => ({
+        transform:
+          still || route?.reducedMotion
+            ? CAMERA_HOME
+            : cameraAt(route?.destination, stageRef.current?.offsetWidth ?? estimateStageWidth()),
+        transition,
+      }),
+    };
+  }, [activeStation, still]);
 
   return (
     <section
       aria-label="Engineering lab, room view"
-      className="relative flex min-h-[calc(100vh-3.5rem)] items-center justify-center overflow-hidden"
+      className={`relative flex min-h-[calc(100vh-3.5rem)] items-center justify-center overflow-hidden ${
+        present ? '' : 'lab-exiting'
+      }`}
     >
       <motion.div
         variants={INTRO_VARIANTS}
@@ -1179,51 +1552,16 @@ function IsometricRoom({ onSelectStation, activeStation, projectCounts }: LabRoo
         <RoomIntro />
       </motion.div>
 
-      <motion.div
-        variants={cameraVariants}
-        className="relative shrink-0"
-        style={{
-          width: `min(100%, calc((100vh - 5rem) * ${round(VIEW_W / VIEW_H)}))`,
-          aspectRatio: `${VIEW_W} / ${VIEW_H}`,
-        }}
-      >
+      <motion.div ref={stageRef} variants={cameraVariants} className="lab-stage relative shrink-0" style={STAGE_STYLE}>
         <RoomShell />
-        <FloorNets lit={lit} />
-        {SCENES.map((scene) => (
-          <StationLayer key={scene.id} scene={scene} lit={lit === scene.id} still={still} />
-        ))}
-
-        {/* Hit targets sit still while the artwork lifts, so the pointer never falls off a station. */}
-        <svg
-          viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-          role="group"
-          aria-label="Lab stations"
-          className="pointer-events-none absolute inset-0 z-10 h-full w-full overflow-visible"
-        >
-          {SCENES.map((scene) => (
-            <polygon
-              key={scene.id}
-              data-station={scene.id}
-              className="lab-hit"
-              points={outlineFor(scene.id).points}
-              role="button"
-              tabIndex={0}
-              aria-label={`Open ${labelFor(scene)}, ${codeFor(scene)}, ${countText(projectCounts[scene.id])}`}
-              onPointerEnter={() => setHovered(scene.id)}
-              onPointerLeave={() => setHovered((current) => (current === scene.id ? null : current))}
-              onFocus={() => setFocused(scene.id)}
-              onBlur={() => setFocused((current) => (current === scene.id ? null : current))}
-              onClick={() => onSelectStation(scene.id)}
-              onKeyDown={(event) => onKeyDown(event, scene.id)}
-            />
-          ))}
-        </svg>
-
-        <AnimatePresence>
-          {litScene && (
-            <StationHud key={litScene.id} scene={litScene} count={projectCounts[litScene.id]} still={still} />
-          )}
-        </AnimatePresence>
+        <RackAmbient />
+        <StationStage
+          onSelectStation={onSelectStation}
+          onHoverStation={onHoverStation}
+          projectCounts={projectCounts}
+          still={still}
+          present={present}
+        />
       </motion.div>
     </section>
   );
@@ -1233,26 +1571,28 @@ function IsometricRoom({ onSelectStation, activeStation, projectCounts }: LabRoo
 /* Mobile fallback                                                     */
 /* ------------------------------------------------------------------ */
 
-function StationCards({ onSelectStation, projectCounts }: LabRoomProps) {
+function StationCards({ onSelectStation, onHoverStation, projectCounts }: LabRoomSceneProps) {
   return (
     <section aria-label="Engineering lab, station list" className="px-4 pb-10 pt-6">
       <RoomIntro />
       <ul className="mt-6 grid grid-cols-1 gap-3 min-[520px]:grid-cols-2">
         {SCENES.map((scene) => {
-          const { box } = outlineFor(scene.id);
+          const { crop } = outlineFor(scene.id);
           return (
             <li key={scene.id}>
               <button
                 type="button"
                 data-station={scene.id}
+                onPointerEnter={() => onHoverStation?.(scene.id)}
+                onFocus={() => onHoverStation?.(scene.id)}
                 onClick={() => onSelectStation(scene.id)}
                 className="flex h-full w-full items-center gap-3 border border-[#263246] bg-[#101826] p-3 text-left transition-colors active:bg-[#182335] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F8FAFC]"
                 style={{ borderLeftColor: scene.accent, borderLeftWidth: 3 }}
               >
                 <svg
-                  viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`}
+                  viewBox={viewBoxOf(crop)}
                   aria-hidden="true"
-                  className="h-24 w-28 shrink-0 overflow-visible"
+                  className="h-24 w-28 shrink-0"
                 >
                   {ART[scene.id]()}
                 </svg>
@@ -1291,15 +1631,15 @@ function useIsWide(): boolean {
   return wide;
 }
 
-export function LabRoom(props: LabRoomProps) {
+export const LabRoom = memo(function LabRoom(props: LabRoomSceneProps) {
   const wide = useIsWide();
   return (
-    <div className="relative">
+    <div className="relative min-h-[calc(100vh-3.5rem)] bg-[#090D14]">
       <style>{SCENE_CSS}</style>
       <LabDefs />
       {wide ? <IsometricRoom {...props} /> : <StationCards {...props} />}
     </div>
   );
-}
+});
 
 export default LabRoom;

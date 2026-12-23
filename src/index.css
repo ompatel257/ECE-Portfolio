@@ -191,6 +191,84 @@
     background-size: 40px 40px;
   }
 
+  /* Offscreen card rendering optimization for 120 FPS scrolling */
+  .card-cv {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 420px;
+  }
+
+  /* Compositor-only pointer-tracked card sheen (reads --mx/--my from usePointerSheen) */
+  .card-sheen {
+    position: relative;
+  }
+
+  .card-sheen::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 2;
+    border-radius: inherit;
+    opacity: 0;
+    background: radial-gradient(
+      360px circle at var(--mx, 50%) var(--my, 50%),
+      var(--sheen-color, rgba(255, 255, 255, 0.085)),
+      transparent 62%
+    );
+    transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .card-sheen:hover::before {
+    opacity: 1;
+  }
+
+  /* Compositor-only hover micro-lift & tactile press detent */
+  .card-lift {
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+  }
+
+  .card-lift:hover {
+    transform: translate3d(0, -3px, 0);
+  }
+
+  .card-lift:active {
+    transform: translate3d(0, -1px, 0) scale(0.985);
+    transition-duration: 90ms;
+  }
+
+  /* Kinetic diagonal arrow glide on parent hover */
+  .cta-arrow {
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .group:hover .cta-arrow,
+  .group\/cta:hover .cta-arrow {
+    transform: translate3d(3px, -3px, 0);
+  }
+
+  /* Auto-cycling carousel progress bar (scaleX only) */
+  .carousel-bar-active {
+    transform-origin: left center;
+    animation-name: carousel-fill;
+    animation-timing-function: linear;
+    animation-fill-mode: forwards;
+  }
+
+  .carousel-paused {
+    animation-play-state: paused !important;
+  }
+
+  .hud-scan-sweep {
+    animation: hud-scan 7.5s linear infinite;
+    will-change: transform;
+  }
+
+  .pcb-bead-pulse {
+    animation: pcb-bead 4.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    will-change: transform, opacity;
+  }
+
   /* Precision 1px L-bracket reticle corners */
   .reticle-corner {
     position: relative;
@@ -204,7 +282,7 @@
     height: 10px;
     pointer-events: none;
     border-color: var(--reticle-color, rgba(56, 189, 248, 0.65));
-    transition: border-color 180ms ease, opacity 180ms ease;
+    transition: opacity 180ms ease;
   }
 
   .reticle-corner::before {
@@ -219,6 +297,41 @@
     right: -1px;
     border-bottom: 1px solid;
     border-right: 1px solid;
+  }
+}
+
+@keyframes carousel-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes hud-scan {
+  0% {
+    transform: translate3d(0, -100%, 0);
+  }
+  100% {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+
+@keyframes pcb-bead {
+  0% {
+    transform: translate3d(-12%, 0, 0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  88% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(112%, 0, 0);
+    opacity: 0;
   }
 }
 

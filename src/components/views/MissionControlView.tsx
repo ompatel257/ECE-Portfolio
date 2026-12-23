@@ -1,653 +1,318 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { memo, useEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import { motion } from 'framer-motion';
 import {
   Activity,
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
-  CheckCircle2,
-  Code2,
   Compass,
   ExternalLink,
   FileText,
-  Gauge,
-  Image as ImageIcon,
-  Layers,
-  Lightbulb,
   Radar,
   ShieldCheck,
   Sparkles,
   Target,
   Terminal,
-  Wrench,
 } from 'lucide-react';
-import type {
-  Project,
-  ProjectImage,
-  ProjectLink,
-  StationViewProps,
-  ViewMode,
-} from '../../types/portfolio';
-import { ViewModeToggle } from '../ViewModeToggle';
+import type { Project, ProjectLink, StationViewProps } from '../../types/portfolio';
+import { ProjectHeroVisual } from '../MediaViewer';
+import {
+  ARCHITECTURAL_EASE,
+  useCountUp,
+  usePointerSheen,
+  useVisibilityGate,
+} from '../../lib/motion';
 
 const DISPLAY_FONT_STYLE = {
   fontFamily: "'Space Grotesk', 'Inter', system-ui, sans-serif",
 };
 
-function ReticleCorners({ highlighted = false }: { highlighted?: boolean }) {
-  const colorClass = highlighted
-    ? 'border-[#38BDF8]'
-    : 'border-[#38BDF8]/45 group-hover:border-[#38BDF8]/85';
+const AUTO_PLAY_STAGGERS = [4400, 5300, 6100, 6900] as const;
+
+function isCleanExternalLink(link: ProjectLink): boolean {
+  const isAllowedKind = link.kind === 'live' || link.kind === 'repo';
+  if (!isAllowedKind) return false;
+  const lower = link.url.toLowerCase();
+  return !lower.endsWith('.pdf') && !lower.includes('ece-portfolio');
+}
+
+const CountUpText = memo(function CountUpText({
+  value,
+  durationMs = 750,
+}: {
+  value: string;
+  durationMs?: number;
+}) {
+  const match = useMemo(() => value.match(/^(\D*?)(\d+(?:\.\d+)?)([\s\S]*)$/), [value]);
+  const numericTarget = match ? Number.parseFloat(match[2]) : 0;
+  const hasDecimals = Boolean(match && match[2].includes('.'));
+  const counted = useCountUp(numericTarget, durationMs);
+
+  if (!match || !Number.isFinite(numericTarget)) {
+    return <>{value}</>;
+  }
+
+  const formatted = hasDecimals
+    ? counted.toFixed(1)
+    : String(Math.round(counted));
+
+  return (
+    <>
+      {match[1]}
+      {formatted}
+      {match[3]}
+    </>
+  );
+});
+
+const CountUpInteger = memo(function CountUpInteger({
+  target,
+  pad = 0,
+  suffix = '',
+  durationMs = 650,
+}: {
+  target: number;
+  pad?: number;
+  suffix?: string;
+  durationMs?: number;
+}) {
+  const current = useCountUp(target, durationMs);
+  const rounded = Math.round(current);
+  const display = pad > 0 ? String(rounded).padStart(pad, '0') : String(rounded);
+  return (
+    <>
+      {display}
+      {suffix}
+    </>
+  );
+});
+
+const ReticleCorners = memo(function ReticleCorners({
+  highlighted = false,
+}: {
+  highlighted?: boolean;
+}) {
+  const colorClass = highlighted ? 'border-[#38BDF8]' : 'border-[#38BDF8]/45';
 
   return (
     <>
       <span
         aria-hidden="true"
-        className={`pointer-events-none absolute left-0 top-0 h-3 w-3 border-l border-t transition-colors duration-200 ${colorClass}`}
+        className={`pointer-events-none absolute left-0 top-0 h-2.5 w-2.5 border-l border-t ${colorClass}`}
       />
       <span
         aria-hidden="true"
-        className={`pointer-events-none absolute right-0 top-0 h-3 w-3 border-r border-t transition-colors duration-200 ${colorClass}`}
+        className={`pointer-events-none absolute right-0 top-0 h-2.5 w-2.5 border-r border-t ${colorClass}`}
       />
       <span
         aria-hidden="true"
-        className={`pointer-events-none absolute bottom-0 left-0 h-3 w-3 border-b border-l transition-colors duration-200 ${colorClass}`}
+        className={`pointer-events-none absolute bottom-0 left-0 h-2.5 w-2.5 border-b border-l ${colorClass}`}
       />
       <span
         aria-hidden="true"
-        className={`pointer-events-none absolute bottom-0 right-0 h-3 w-3 border-b border-r transition-colors duration-200 ${colorClass}`}
+        className={`pointer-events-none absolute bottom-0 right-0 h-2.5 w-2.5 border-b border-r ${colorClass}`}
       />
     </>
   );
-}
+});
 
-function ProjectThumbnail({
-  image,
-  compact = false,
-}: {
-  image: ProjectImage;
-  compact?: boolean;
-}) {
-  const [failed, setFailed] = useState(false);
-
-  if (failed) {
-    return (
-      <div
-        className={`flex items-center justify-center border border-[#1E293B] bg-[#0B0F17]/80 font-mono text-xs text-[#94A3B8] ${
-          compact ? 'h-32' : 'h-48'
-        }`}
-      >
-        <div className="flex flex-col items-center gap-2 px-4 text-center">
-          <ImageIcon className="h-5 w-5 text-[#38BDF8]/70" aria-hidden="true" />
-          <span>MEDIA UNAVAILABLE</span>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <figure className="group/img overflow-hidden border border-[#1E293B] bg-[#0B0F17]">
-      <div className={`relative w-full overflow-hidden ${compact ? 'h-32' : 'h-48'}`}>
-        <img
-          src={image.url}
-          alt={image.alt}
-          loading="lazy"
-          onError={() => setFailed(true)}
-          className="h-full w-full object-cover object-center transition-transform duration-500 group-hover/img:scale-[1.03]"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0F17]/75 via-transparent to-transparent"
-        />
-      </div>
-      {image.caption && (
-        <figcaption className="border-t border-[#1E293B] px-3 py-2 font-mono text-[11px] text-[#94A3B8]">
-          {image.caption}
-        </figcaption>
-      )}
-    </figure>
-  );
-}
-
-function ConstellationBackdrop() {
-  return (
-    <div className="relative overflow-hidden border border-[#1E293B] bg-[#0B0F17] p-5">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-35"
-        style={{
-          backgroundImage:
-            'linear-gradient(to right, rgba(56,189,248,0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(56,189,248,0.12) 1px, transparent 1px)',
-          backgroundSize: '28px 28px',
-        }}
-      />
-      <div className="relative flex items-center justify-between border-b border-[#1E293B] pb-3 font-mono text-[11px] uppercase tracking-[0.14em] text-[#94A3B8]">
-        <span className="flex items-center gap-2 text-[#38BDF8]">
-          <Radar className="h-3.5 w-3.5" aria-hidden="true" />
-          SYS-TOPOLOGY
-        </span>
-        <span className="tabular-nums text-[#22C55E]">SYNC // OK</span>
-      </div>
-
-      <svg
-        viewBox="0 0 360 156"
-        className="relative mt-4 h-36 w-full"
-        role="img"
-        aria-label="Abstract telemetry node graph diagram"
-      >
-        <g stroke="#1E293B" strokeWidth="1.5">
-          <line x1="40" y1="78" x2="118" y2="38" />
-          <line x1="40" y1="78" x2="118" y2="118" />
-          <line x1="118" y1="38" x2="215" y2="54" />
-          <line x1="118" y1="118" x2="215" y2="102" />
-          <line x1="118" y1="38" x2="215" y2="102" strokeDasharray="3 4" />
-          <line x1="215" y1="54" x2="314" y2="78" />
-          <line x1="215" y1="102" x2="314" y2="78" />
-        </g>
-        <g stroke="#38BDF8" strokeOpacity="0.65" strokeWidth="1.5">
-          <line x1="40" y1="78" x2="118" y2="38" />
-          <line x1="118" y1="38" x2="215" y2="54" />
-          <line x1="215" y1="54" x2="314" y2="78" />
-        </g>
-        {[
-          { x: 40, y: 78, label: 'INGEST', color: '#38BDF8' },
-          { x: 118, y: 38, label: 'PDF.JS', color: '#38BDF8' },
-          { x: 118, y: 118, label: 'STRIP-ID', color: '#22C55E' },
-          { x: 215, y: 54, label: 'RLS-DB', color: '#38BDF8' },
-          { x: 215, y: 102, label: 'THREADS', color: '#94A3B8' },
-          { x: 314, y: 78, label: 'LIVE UI', color: '#22C55E' },
-        ].map((node) => (
-          <g key={node.label} transform={`translate(${node.x}, ${node.y})`}>
-            <circle r="11" fill="#111827" stroke={node.color} strokeWidth="1.5" />
-            <circle r="3.5" fill={node.color} />
-            <text
-              y="24"
-              textAnchor="middle"
-              fill="#CBD5E1"
-              fontSize="9"
-              fontFamily="'JetBrains Mono', monospace"
-              letterSpacing="0.08em"
-            >
-              {node.label}
-            </text>
-          </g>
-        ))}
-      </svg>
-
-      <div className="relative mt-2 grid grid-cols-3 gap-2 border-t border-[#1E293B] pt-3 font-mono text-[10px] uppercase tracking-[0.08em] text-[#94A3B8]">
-        <div>
-          <span className="block text-[#CBD5E1]">CLIENT</span>
-          <span>PRIVACY-1ST</span>
-        </div>
-        <div>
-          <span className="block text-[#CBD5E1]">STORE</span>
-          <span>RLS SYNC</span>
-        </div>
-        <div>
-          <span className="block text-[#22C55E]">EDGE</span>
-          <span>VERCEL</span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function QaSpeedupPanel({ project }: { project: Project }) {
-  const headlineMetric = project.metrics?.[0];
-
-  return (
-    <div className="relative overflow-hidden border border-[#1E293B] bg-[#0B0F17] p-5">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-25"
-        style={{
-          backgroundImage:
-            'linear-gradient(to right, rgba(56,189,248,0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(56,189,248,0.12) 1px, transparent 1px)',
-          backgroundSize: '24px 24px',
-        }}
-      />
-      <div className="relative flex items-center justify-between border-b border-[#1E293B] pb-3 font-mono text-[11px] uppercase tracking-[0.14em] text-[#94A3B8]">
-        <span className="flex items-center gap-2 text-[#38BDF8]">
-          <Gauge className="h-3.5 w-3.5" aria-hidden="true" />
-          QA BENCHMARK
-        </span>
-        <span className="tabular-nums text-[#22C55E]">AUTO // PASS</span>
-      </div>
-
-      {headlineMetric && (
-        <div className="relative mt-4 border border-[#38BDF8]/30 bg-[#111827]/90 p-4">
-          <div className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#94A3B8]">
-            {headlineMetric.label}
-          </div>
-          <div
-            className="mt-1 font-mono text-3xl font-semibold tabular-nums tracking-[-0.02em] text-[#38BDF8] sm:text-4xl"
-          >
-            {headlineMetric.value}
-          </div>
-        </div>
-      )}
-
-      <div className="relative mt-4 space-y-3 font-mono text-[11px]">
-        <div>
-          <div className="mb-1 flex justify-between text-[#CBD5E1]">
-            <span>MANUAL QA</span>
-            <span className="tabular-nums text-[#94A3B8]">BASELINE (100%)</span>
-          </div>
-          <div className="h-2 w-full bg-[#1E293B]">
-            <div className="h-full w-full bg-[#64748B]" />
-          </div>
-        </div>
-        <div>
-          <div className="mb-1 flex justify-between text-[#CBD5E1]">
-            <span>AUTOMATED RIG</span>
-            <span className="tabular-nums text-[#22C55E]">94% FASTER</span>
-          </div>
-          <div className="h-2 w-full bg-[#1E293B]">
-            <div className="h-full w-[6.25%] bg-[#22C55E]" />
-          </div>
-        </div>
-      </div>
-
-      {project.metrics && project.metrics.length > 1 && (
-        <div className="relative mt-4 grid grid-cols-2 gap-2 border-t border-[#1E293B] pt-3">
-          {project.metrics.slice(1, 3).map((metric) => (
-            <div key={metric.label} className="min-w-0">
-              <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#94A3B8]">
-                {metric.label}
-              </div>
-              <div className="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-[#F8FAFC]">
-                {metric.value}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function LinkButton({ link }: { link: ProjectLink }) {
-  const isPrimary = link.kind === 'live';
-
-  return (
-    <a
-      href={link.url}
-      target="_blank"
-      rel="noreferrer"
-      className={`inline-flex items-center gap-1.5 border px-3 py-1.5 font-mono text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111827] ${
-        isPrimary
-          ? 'border-[#38BDF8] bg-[#38BDF8]/10 text-[#38BDF8] hover:bg-[#38BDF8] hover:text-[#0B0F17]'
-          : 'border-[#1E293B] bg-[#0B0F17] text-[#CBD5E1] hover:border-[#38BDF8]/70 hover:text-[#F8FAFC]'
-      }`}
-    >
-      {link.label}
-      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-    </a>
-  );
-}
-
-function EngineerBulletList({
-  title,
-  items,
-  icon: Icon,
-  accentClass = 'text-[#38BDF8]',
-}: {
-  title: string;
-  items?: string[];
-  icon: typeof Layers;
-  accentClass?: string;
-}) {
-  if (!items || items.length === 0) return null;
-
-  return (
-    <div className="border border-[#1E293B] bg-[#0B0F17]/75 p-4">
-      <h4 className="mb-2.5 flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[#E2E8F0]">
-        <Icon className={`h-3.5 w-3.5 ${accentClass}`} aria-hidden="true" />
-        {title}
-      </h4>
-      <ul className="space-y-2 text-sm leading-[1.6] text-[#CBD5E1]">
-        {items.map((item, idx) => (
-          <li key={idx} className="flex gap-2.5">
-            <span
-              aria-hidden="true"
-              className="mt-2 h-1.5 w-1.5 shrink-0 bg-[#38BDF8]"
-            />
-            <span>{item}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function TelemetryCard({
+const TelemetryProjectCard = memo(function TelemetryProjectCard({
   project,
   index,
-  mode,
-  onModeChange,
-  onSelectProject,
+  priority,
   highlighted,
+  autoPlayMs,
+  onSelectProject,
   registerRef,
 }: {
   project: Project;
   index: number;
-  mode: ViewMode;
-  onModeChange: (next: ViewMode) => void;
-  onSelectProject?: (project: Project) => void;
+  priority: boolean;
   highlighted: boolean;
+  autoPlayMs: number;
+  onSelectProject?: (project: Project) => void;
   registerRef: (el: HTMLElement | null) => void;
 }) {
+  const pointerSheen = usePointerSheen<HTMLElement>();
   const telemetryCode = `TLM-${String(index + 1).padStart(2, '0')}`;
-  const isChapterMap =
-    project.id.toLowerCase().includes('chapter') || Boolean(project.isFlagship);
-  const isTouchTester = project.id.toLowerCase().includes('touch');
+  const visibleMetrics = (project.metrics ?? []).slice(0, 3);
+  const visibleTags = project.tags.slice(0, 4);
+  const extraTagCount = Math.max(0, project.tags.length - visibleTags.length);
+  const actionLinks = project.links.filter(isCleanExternalLink);
 
-  const firstImage = project.images?.[0];
+  const assignCardRef = (el: HTMLElement | null) => {
+    (pointerSheen.ref as MutableRefObject<HTMLElement | null>).current = el;
+    registerRef(el);
+  };
 
   return (
     <motion.article
-      ref={registerRef}
-      layout
-      initial={{ opacity: 0, y: 18 }}
+      ref={assignCardRef}
+      onPointerMove={pointerSheen.onPointerMove}
+      onPointerLeave={pointerSheen.onPointerLeave}
+      initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, delay: index * 0.06 }}
+      transition={{
+        duration: 0.28,
+        delay: Math.min(index * 0.045, 0.27),
+        ease: ARCHITECTURAL_EASE,
+      }}
       aria-labelledby={`mc-title-${project.id}`}
-      className={`group relative overflow-hidden border bg-[#111827] transition-all duration-300 ${
+      style={
+        priority
+          ? undefined
+          : { contentVisibility: 'auto', containIntrinsicSize: 'auto 420px' }
+      }
+      className={`card-sheen card-lift group relative flex flex-col overflow-hidden border bg-[#111827] ${
+        priority ? '' : 'card-cv'
+      } ${
         highlighted
-          ? 'border-[#38BDF8] ring-2 ring-[#38BDF8]/60 ring-offset-2 ring-offset-[#0B0F17]'
+          ? 'border-[#38BDF8] ring-2 ring-[#38BDF8] ring-offset-2 ring-offset-[#0B0F17]'
           : project.isFlagship
-          ? 'border-[#38BDF8]/40 hover:border-[#38BDF8]/80'
-          : 'border-[#1E293B] hover:border-[#38BDF8]/60'
+          ? 'border-[#38BDF8]/45'
+          : 'border-[#1E293B]'
       }`}
     >
-      <ReticleCorners highlighted={highlighted || project.isFlagship} />
+      {/* Subtle Top Telemetry Accent Rail */}
+      <span
+        aria-hidden="true"
+        className={`h-[2px] w-full shrink-0 ${
+          project.isFlagship || highlighted ? 'bg-[#38BDF8]' : 'bg-[#38BDF8]/45'
+        }`}
+      />
+      <ReticleCorners highlighted={highlighted || Boolean(project.isFlagship)} />
 
-      {/* Top Telemetry Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E293B] bg-[#0B0F17]/60 px-5 py-3 sm:px-6">
-        <div className="flex flex-wrap items-center gap-2.5 font-mono text-[11px] uppercase tracking-[0.12em]">
+      {/* Top Metadata Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E293B] bg-[#0B0F17] px-5 py-2.5">
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em]">
           <span className="tabular-nums text-[#38BDF8]">{telemetryCode}</span>
           <span className="text-[#475569]" aria-hidden="true">
             //
           </span>
           <span className="text-[#CBD5E1]">{project.category}</span>
           {project.isNew && (
-            <span className="border border-[#22C55E]/50 bg-[#22C55E]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#4ADE80]">
+            <span className="border border-[#22C55E]/45 bg-[#22C55E]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#4ADE80]">
               NEW
             </span>
           )}
           {project.isFlagship && (
-            <span className="border border-[#38BDF8]/50 bg-[#38BDF8]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#38BDF8]">
+            <span className="border border-[#38BDF8]/45 bg-[#38BDF8]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#38BDF8]">
               FLAGSHIP
             </span>
           )}
           {highlighted && (
             <span className="border border-[#38BDF8] bg-[#38BDF8] px-1.5 py-0.5 text-[10px] font-bold text-[#0B0F17]">
-              LOCKED TARGET
+              LOCKED
             </span>
           )}
         </div>
 
-        <ViewModeToggle
-          mode={mode}
-          onChange={onModeChange}
-          layoutId={`toggle-${project.id}`}
-          accentClassName="bg-[#38BDF8]"
+        {project.date && (
+          <span className="font-mono text-[11px] tabular-nums text-[#94A3B8]">
+            {project.date}
+          </span>
+        )}
+      </div>
+
+      {/* Fixed 16:10 Visual Frame */}
+      <div className="border-b border-[#1E293B] bg-[#0B0F17]">
+        <ProjectHeroVisual
+          project={project}
+          theme="mission-control"
+          aspectClassName="aspect-[16/10]"
+          priority={priority}
+          autoPlayMs={autoPlayMs}
         />
       </div>
 
-      {/* Main Card Body */}
-      <div className="p-5 sm:p-6 lg:p-8">
-        <div
-          className={`grid gap-6 ${
-            mode === 'recruiter' ? 'lg:grid-cols-12 lg:items-start' : 'grid-cols-1'
-          }`}
+      {/* Clean Unified Card Body */}
+      <div className="flex flex-1 flex-col p-6">
+        {project.courseOrContext && (
+          <div className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#94A3B8]">
+            {project.courseOrContext}
+          </div>
+        )}
+
+        <h2
+          id={`mc-title-${project.id}`}
+          style={DISPLAY_FONT_STYLE}
+          className="mt-1.5 text-2xl font-bold tracking-[-0.02em] text-[#F8FAFC]"
         >
-          {/* Left / Main Content Column */}
-          <div
-            className={`min-w-0 ${
-              mode === 'recruiter' ? 'lg:col-span-7' : ''
-            }`}
-          >
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs text-[#94A3B8]">
-              {project.courseOrContext && <span>{project.courseOrContext}</span>}
-              {project.date && (
-                <span className="tabular-nums text-[#CBD5E1]">{project.date}</span>
-              )}
-            </div>
+          {project.title}
+        </h2>
 
-            <h2
-              id={`mc-title-${project.id}`}
-              style={DISPLAY_FONT_STYLE}
-              className="mt-2 text-2xl font-bold tracking-[-0.02em] text-[#F8FAFC] sm:text-3xl"
+        <p className="mt-2.5 line-clamp-2 text-sm leading-[1.6] text-[#CBD5E1]">
+          {project.recruiterSummary}
+        </p>
+
+        {/* Inline Hairline KPI Row (no heavy nested boxes) */}
+        {visibleMetrics.length > 0 && (
+          <dl className="mt-4 grid grid-cols-3 divide-x divide-[#1E293B] border-y border-[#1E293B] py-2.5">
+            {visibleMetrics.map((metric) => (
+              <div
+                key={`${project.id}-${metric.label}`}
+                className="min-w-0 px-2.5 first:pl-0 last:pr-0"
+              >
+                <dt className="truncate font-mono text-[10px] uppercase tracking-[0.08em] text-[#94A3B8]">
+                  {metric.label}
+                </dt>
+                <dd className="mt-0.5 truncate font-mono text-xs font-semibold tabular-nums text-[#F8FAFC]">
+                  <CountUpText value={metric.value} />
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+
+        {/* Max 4 Compact Tech Pills + Overflow */}
+        <div className="mt-4 flex flex-wrap gap-1.5">
+          {visibleTags.map((tag) => (
+            <span
+              key={tag}
+              className="border border-[#1E293B] bg-[#0B0F17] px-2 py-0.5 font-mono text-[11px] text-[#CBD5E1]"
             >
-              {project.title}
-            </h2>
+              {tag}
+            </span>
+          ))}
+          {extraTagCount > 0 && (
+            <span className="border border-[#1E293B] bg-[#0B0F17] px-2 py-0.5 font-mono text-[11px] tabular-nums text-[#94A3B8]">
+              +{extraTagCount}
+            </span>
+          )}
+        </div>
 
-            {project.subtitle && (
-              <p className="mt-1.5 text-sm font-medium text-[#7DD3FC] sm:text-base">
-                {project.subtitle}
-              </p>
+        {/* Bottom-Aligned Primary CTA with Kinetic Arrow */}
+        <div className="mt-auto pt-6">
+          <div className="flex flex-wrap items-center gap-2.5 border-t border-[#1E293B] pt-4">
+            {onSelectProject && (
+              <button
+                type="button"
+                onClick={() => onSelectProject(project)}
+                className="inline-flex items-center gap-2 border border-[#38BDF8] bg-[#38BDF8] px-4 py-2 font-mono text-xs font-semibold uppercase tracking-[0.08em] text-[#0B0F17] transition-transform duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111827]"
+              >
+                Open Project Dossier
+                <ArrowUpRight className="cta-arrow h-4 w-4" aria-hidden="true" />
+              </button>
             )}
 
-            <AnimatePresence mode="wait">
-              {mode === 'recruiter' ? (
-                <motion.div
-                  key="recruiter"
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                  transition={{ duration: 0.2 }}
-                  className="mt-4 space-y-5"
-                >
-                  <p className="text-[15px] leading-[1.6] text-[#CBD5E1]">
-                    {project.recruiterSummary}
-                  </p>
-
-                  {/* Quantified Metric Chips */}
-                  {project.metrics && project.metrics.length > 0 && (
-                    <div className="flex flex-wrap gap-2.5">
-                      {project.metrics.map((metric) => (
-                        <div
-                          key={`${project.id}-${metric.label}`}
-                          className="border border-[#1E293B] bg-[#0B0F17] px-3 py-2"
-                        >
-                          <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#94A3B8]">
-                            {metric.label}
-                          </div>
-                          <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#F8FAFC]">
-                            {metric.value}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Tech Badges */}
-                  <div className="flex flex-wrap gap-1.5">
-                    {project.tags.map((tag) => (
-                      <span
-                        key={tag}
-                        className="border border-[#1E293B] bg-[#0B0F17]/90 px-2.5 py-1 font-mono text-[11px] text-[#CBD5E1]"
-                      >
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-
-                  {/* Actions & Links */}
-                  <div className="flex flex-wrap items-center gap-3 pt-1">
-                    {onSelectProject && (
-                      <button
-                        type="button"
-                        onClick={() => onSelectProject(project)}
-                        className="inline-flex items-center gap-2 border border-[#38BDF8] bg-[#38BDF8] px-4 py-2 font-mono text-xs font-semibold uppercase tracking-[0.08em] text-[#0B0F17] transition-colors hover:bg-[#7DD3FC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111827]"
-                      >
-                        Full Dossier
-                        <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    )}
-                    {project.links.map((link) => (
-                      <LinkButton key={`${project.id}-${link.url}`} link={link} />
-                    ))}
-                  </div>
-                </motion.div>
-              ) : (
-                <motion.div
-                  key="engineer"
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                  transition={{ duration: 0.2 }}
-                  className="mt-4 space-y-5"
-                >
-                  {/* Technical Overview */}
-                  <div className="border-l-2 border-[#38BDF8] bg-[#0B0F17]/70 px-4 py-3">
-                    <div className="mb-1 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#38BDF8]">
-                      TECHNICAL OVERVIEW
-                    </div>
-                    <p className="text-sm leading-[1.6] text-[#CBD5E1] sm:text-[15px]">
-                      {project.engineerDetails.overview}
-                    </p>
-                  </div>
-
-                  {/* Engineering Sub-Grids */}
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <EngineerBulletList
-                      title="Architecture & Pipeline"
-                      items={project.engineerDetails.architecture}
-                      icon={Layers}
-                    />
-                    <EngineerBulletList
-                      title="Engineering Decisions"
-                      items={project.engineerDetails.engineeringDecisions}
-                      icon={Code2}
-                    />
-                    <EngineerBulletList
-                      title="Optimization Trade-Offs"
-                      items={project.engineerDetails.optimizationTradeoffs}
-                      icon={Gauge}
-                      accentClass="text-[#4ADE80]"
-                    />
-                    <EngineerBulletList
-                      title="Challenges & Solutions"
-                      items={project.engineerDetails.challengesAndSolutions}
-                      icon={Wrench}
-                      accentClass="text-[#FBBF24]"
-                    />
-                  </div>
-
-                  <EngineerBulletList
-                    title="Engineering Reflections"
-                    items={project.engineerDetails.reflections}
-                    icon={Lightbulb}
-                    accentClass="text-[#7DD3FC]"
-                  />
-
-                  {/* Media Gallery Preview */}
-                  {project.images && project.images.length > 0 && (
-                    <div>
-                      <div className="mb-2.5 flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-[#94A3B8]">
-                        <ImageIcon className="h-3.5 w-3.5 text-[#38BDF8]" aria-hidden="true" />
-                        Captured Telemetry & Media
-                      </div>
-                      <div
-                        className={`grid gap-3 ${
-                          project.images.length === 1
-                            ? 'grid-cols-1 max-w-xl'
-                            : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-                        }`}
-                      >
-                        {project.images.map((img) => (
-                          <ProjectThumbnail
-                            key={`${project.id}-${img.url}`}
-                            image={img}
-                            compact={project.images.length > 1}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Footer Tags + Links */}
-                  <div className="flex flex-col gap-4 border-t border-[#1E293B] pt-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex flex-wrap gap-1.5">
-                      {project.tags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="border border-[#1E293B] bg-[#0B0F17] px-2 py-0.5 font-mono text-[11px] text-[#94A3B8]"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      {project.links.map((link) => (
-                        <LinkButton key={`${project.id}-eng-${link.url}`} link={link} />
-                      ))}
-                      {onSelectProject && (
-                        <button
-                          type="button"
-                          onClick={() => onSelectProject(project)}
-                          className="inline-flex items-center gap-1.5 border border-[#38BDF8] bg-[#38BDF8] px-3.5 py-1.5 font-mono text-xs font-semibold uppercase tracking-[0.08em] text-[#0B0F17] transition-colors hover:bg-[#7DD3FC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111827]"
-                        >
-                          Full Dossier
-                          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
+            {actionLinks.map((link) => (
+              <a
+                key={`${project.id}-${link.url}`}
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 border border-[#1E293B] bg-[#0B0F17] px-3 py-2 font-mono text-xs uppercase tracking-[0.06em] text-[#7DD3FC] transition-transform duration-150 hover:-translate-y-0.5 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111827]"
+              >
+                {link.kind === 'live' ? 'Live App' : 'Repo'}
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            ))}
           </div>
-
-          {/* Right Telemetry Visual Column (Recruiter View) */}
-          {mode === 'recruiter' && (
-            <div className="min-w-0 space-y-4 lg:col-span-5">
-              {firstImage ? (
-                <ProjectThumbnail image={firstImage} />
-              ) : isTouchTester ? (
-                <QaSpeedupPanel project={project} />
-              ) : isChapterMap ? (
-                <ConstellationBackdrop />
-              ) : (
-                <ConstellationBackdrop />
-              )}
-
-              {firstImage && isTouchTester && (
-                <div className="border border-[#22C55E]/40 bg-[#22C55E]/10 px-4 py-3 font-mono text-xs text-[#86EFAC]">
-                  <div className="flex items-center gap-2 font-semibold uppercase tracking-[0.1em] text-[#4ADE80]">
-                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    QA Throughput Verified
-                  </div>
-                  <p className="mt-1 tabular-nums text-[#CBD5E1]">
-                    {project.metrics?.[0]
-                      ? `${project.metrics[0].label}: ${project.metrics[0].value}`
-                      : 'Automated gantry reduced manual touch-screen testing cycle dramatically.'}
-                  </p>
-                </div>
-              )}
-
-              {isChapterMap && firstImage && (
-                <div className="grid grid-cols-2 gap-2 border border-[#1E293B] bg-[#0B0F17] p-3 font-mono text-[11px]">
-                  <div>
-                    <span className="block text-[#94A3B8]">PRIVACY</span>
-                    <span className="text-[#4ADE80]">GTID STRIPPED</span>
-                  </div>
-                  <div>
-                    <span className="block text-[#94A3B8]">ENGINE</span>
-                    <span className="text-[#38BDF8]">PDF.JS + RLS</span>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
         </div>
       </div>
     </motion.article>
   );
-}
+});
 
 export function MissionControlView({
   projects,
@@ -666,7 +331,8 @@ export function MissionControlView({
     });
   }, [projects]);
 
-  const [modes, setModes] = useState<Record<string, ViewMode>>({});
+  const headerAmbientRef = useRef<HTMLDivElement>(null);
+  const isAmbientActive = useVisibilityGate(headerAmbientRef);
   const cardRefs = useRef<Record<string, HTMLElement | null>>({});
 
   useEffect(() => {
@@ -677,20 +343,12 @@ export function MissionControlView({
     }
   }, [highlightedProjectId, orderedProjects]);
 
-  const getMode = (id: string): ViewMode => modes[id] ?? 'recruiter';
-  const setMode = (id: string, next: ViewMode) => {
-    setModes((prev) => ({ ...prev, [id]: next }));
-  };
-
-  const setAllModes = (next: ViewMode) => {
-    const updated: Record<string, ViewMode> = {};
-    for (const project of orderedProjects) {
-      updated[project.id] = next;
-    }
-    setModes(updated);
-  };
-
   const flagshipCount = orderedProjects.filter((p) => p.isFlagship).length;
+  const qaHighlight = useMemo(() => {
+    const tester = orderedProjects.find((p) => p.id.includes('touch-screen'));
+    return tester?.metrics?.[0]?.value ?? null;
+  }, [orderedProjects]);
+
   const availabilityLabel = profile.availability
     ? profile.availability.toUpperCase().startsWith('AVAILABLE')
       ? profile.availability.toUpperCase()
@@ -707,10 +365,10 @@ export function MissionControlView({
       aria-labelledby="mission-control-heading"
       className="relative min-h-[calc(100vh-3.5rem)] w-full overflow-x-hidden bg-[#0B0F17] text-[#F8FAFC]"
     >
-      {/* Subtle Telemetry Grid + Scanlines Atmosphere */}
+      {/* Static Telemetry Coordinate Grid */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 opacity-20"
+        className="pointer-events-none absolute inset-0 opacity-20"
         style={{
           backgroundImage:
             'linear-gradient(to right, rgba(30,41,59,0.7) 1px, transparent 1px), linear-gradient(to bottom, rgba(30,41,59,0.7) 1px, transparent 1px)',
@@ -719,23 +377,37 @@ export function MissionControlView({
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 opacity-[0.06]"
-        style={{
-          backgroundImage:
-            'repeating-linear-gradient(to bottom, #38BDF8 0px, #38BDF8 1px, transparent 1px, transparent 4px)',
-        }}
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-gradient-to-b from-[#38BDF8]/10 via-[#0B0F17]/40 to-transparent"
+        className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-gradient-to-b from-[#38BDF8]/10 to-transparent"
       />
 
-      <div className="relative mx-auto max-w-[1280px] px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
-        {/* Station Header */}
-        <header className="relative border border-[#1E293B] bg-[#111827]/90 p-6 backdrop-blur-sm sm:p-8">
+      <div className="relative mx-auto max-w-[1280px] px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
+        {/* Station Header with Visibility-Gated HUD Scanline & Pulsing Beacon */}
+        <motion.header
+          ref={headerAmbientRef}
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.28, ease: ARCHITECTURAL_EASE }}
+          className="relative overflow-hidden border border-[#1E293B] bg-[#111827] p-6 sm:p-8"
+        >
           <ReticleCorners highlighted />
 
-          <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+          {/* Ultra-Subtle Sweeping HUD Scanline (GPU translate3d only, opacity 0.05) */}
+          <motion.div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-transparent via-[#38BDF8] to-transparent opacity-[0.05]"
+            animate={
+              isAmbientActive
+                ? { y: ['-100%', '420%'] }
+                : { y: '-100%' }
+            }
+            transition={
+              isAmbientActive
+                ? { duration: 7, repeat: Infinity, ease: 'linear' }
+                : { duration: 0 }
+            }
+          />
+
+          <div className="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
             <div className="max-w-3xl">
               <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
                 <span className="inline-flex items-center gap-2 border border-[#38BDF8]/40 bg-[#38BDF8]/10 px-2.5 py-1 tracking-[0.14em] text-[#38BDF8]">
@@ -745,7 +417,13 @@ export function MissionControlView({
 
                 <span className="inline-flex items-center gap-2 border border-[#22C55E]/40 bg-[#22C55E]/10 px-2.5 py-1 tracking-[0.08em] text-[#4ADE80]">
                   <span className="relative flex h-2 w-2" aria-hidden="true">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#22C55E] opacity-75" />
+                    {isAmbientActive && (
+                      <motion.span
+                        className="absolute inline-flex h-full w-full rounded-full bg-[#22C55E]"
+                        animate={{ scale: [1, 2.1], opacity: [0.65, 0] }}
+                        transition={{ duration: 2.2, repeat: Infinity, ease: 'easeOut' }}
+                      />
+                    )}
                     <span className="relative inline-flex h-2 w-2 rounded-full bg-[#22C55E]" />
                   </span>
                   {availabilityLabel}
@@ -762,42 +440,41 @@ export function MissionControlView({
 
               <p className="mt-3 max-w-2xl text-[15px] leading-[1.6] text-[#CBD5E1] sm:text-base">
                 Software architecture, privacy-first telemetry pipelines, and automated
-                hardware QA platforms engineered for high-reliability throughput.
-                Toggle any mission card between executive impact and deep engineering
-                internals.
+                hardware QA platforms. Open any dossier to inspect full visuals,
+                architecture specs, and engineering reflections.
               </p>
             </div>
 
-            {/* Header Quick Actions */}
-            <div className="flex flex-wrap items-center gap-2.5">
-              {onNavigate && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('room')}
-                    className="inline-flex items-center gap-2 border border-[#1E293B] bg-[#0B0F17] px-3.5 py-2 font-mono text-xs uppercase tracking-[0.08em] text-[#CBD5E1] transition-colors hover:border-[#38BDF8]/70 hover:text-[#F8FAFC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111827]"
-                  >
-                    <Compass className="h-3.5 w-3.5 text-[#38BDF8]" aria-hidden="true" />
-                    Room View
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('datasheet')}
-                    className="inline-flex items-center gap-2 border border-[#38BDF8]/60 bg-[#38BDF8]/10 px-3.5 py-2 font-mono text-xs uppercase tracking-[0.08em] text-[#38BDF8] transition-colors hover:bg-[#38BDF8] hover:text-[#0B0F17] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111827]"
-                  >
-                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                    Datasheet & Resume
-                  </button>
-                </>
-              )}
-            </div>
+            {onNavigate && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('room')}
+                  className="inline-flex items-center gap-2 border border-[#1E293B] bg-[#0B0F17] px-3.5 py-2 font-mono text-xs uppercase tracking-[0.08em] text-[#CBD5E1] transition-transform duration-150 hover:-translate-y-0.5 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111827]"
+                >
+                  <Compass className="h-3.5 w-3.5 text-[#38BDF8]" aria-hidden="true" />
+                  Room View
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('datasheet')}
+                  className="inline-flex items-center gap-2 border border-[#38BDF8]/60 bg-[#38BDF8]/10 px-3.5 py-2 font-mono text-xs uppercase tracking-[0.08em] text-[#38BDF8] transition-transform duration-150 hover:-translate-y-0.5 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111827]"
+                >
+                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                  Datasheet &amp; Resume
+                </button>
+              </div>
+            )}
           </div>
-        </header>
+        </motion.header>
 
-        {/* Telemetry Metric Strip */}
-        <div
+        {/* Telemetry Metric Strip with Count-Up Numbers */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.28, delay: 0.045, ease: ARCHITECTURAL_EASE }}
           aria-label="Station telemetry metrics"
-          className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+          className="mt-6 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
         >
           <div className="border border-[#1E293B] bg-[#111827] p-4">
             <div className="flex items-center justify-between font-mono text-[11px] uppercase tracking-[0.12em] text-[#94A3B8]">
@@ -805,18 +482,18 @@ export function MissionControlView({
               <Terminal className="h-3.5 w-3.5 text-[#38BDF8]" aria-hidden="true" />
             </div>
             <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-[#F8FAFC]">
-              {String(orderedProjects.length).padStart(2, '0')}
+              <CountUpInteger target={orderedProjects.length} pad={2} />
             </div>
           </div>
 
           <div className="border border-[#1E293B] bg-[#111827] p-4">
             <div className="flex items-center justify-between font-mono text-[11px] uppercase tracking-[0.12em] text-[#94A3B8]">
-              <span>Flagship Modules</span>
+              <span>Flagships</span>
               <Sparkles className="h-3.5 w-3.5 text-[#38BDF8]" aria-hidden="true" />
             </div>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="font-mono text-2xl font-semibold tabular-nums text-[#F8FAFC]">
-                {String(flagshipCount).padStart(2, '0')}
+                <CountUpInteger target={flagshipCount} pad={2} />
               </span>
               <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#4ADE80]">
                 ONLINE
@@ -826,27 +503,27 @@ export function MissionControlView({
 
           <div className="border border-[#1E293B] bg-[#111827] p-4">
             <div className="flex items-center justify-between font-mono text-[11px] uppercase tracking-[0.12em] text-[#94A3B8]">
-              <span>EE Threads</span>
+              <span>{qaHighlight ? 'Peak QA Speedup' : 'EE Threads'}</span>
               <Target className="h-3.5 w-3.5 text-[#38BDF8]" aria-hidden="true" />
             </div>
-            <div className="mt-2 text-sm font-semibold leading-snug text-[#F8FAFC]">
-              {threadsDisplay}
+            <div className="mt-2 font-mono text-sm font-semibold leading-snug tabular-nums text-[#F8FAFC] sm:text-base">
+              {qaHighlight ? <CountUpText value={qaHighlight} /> : threadsDisplay}
             </div>
           </div>
 
           <div className="border border-[#1E293B] bg-[#111827] p-4">
             <div className="flex items-center justify-between font-mono text-[11px] uppercase tracking-[0.12em] text-[#94A3B8]">
-              <span>Status Link</span>
+              <span>Focus Threads</span>
               <ShieldCheck className="h-3.5 w-3.5 text-[#22C55E]" aria-hidden="true" />
             </div>
-            <div className="mt-2 font-mono text-sm font-semibold tabular-nums text-[#4ADE80]">
-              {profile.availability || 'Summer 2027'}
+            <div className="mt-2 text-sm font-semibold leading-snug text-[#4ADE80]">
+              {threadsDisplay}
             </div>
           </div>
-        </div>
+        </motion.div>
 
-        {/* Mission Feed Controls */}
-        <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-b border-[#1E293B] pb-3">
+        {/* Grid Header */}
+        <div className="mt-8 flex items-center justify-between border-b border-[#1E293B] pb-3">
           <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-[0.12em] text-[#CBD5E1]">
             <Activity className="h-4 w-4 text-[#38BDF8]" aria-hidden="true" />
             Deployed Missions
@@ -854,38 +531,23 @@ export function MissionControlView({
               ({orderedProjects.length})
             </span>
           </div>
-
-          <div className="flex items-center gap-2 font-mono text-[11px]">
-            <span className="hidden text-[#94A3B8] sm:inline">SET ALL:</span>
-            <button
-              type="button"
-              onClick={() => setAllModes('recruiter')}
-              className="border border-[#1E293B] bg-[#111827] px-2.5 py-1 uppercase tracking-[0.08em] text-[#CBD5E1] transition-colors hover:border-[#38BDF8]/70 hover:text-[#F8FAFC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
-            >
-              Recruiter
-            </button>
-            <button
-              type="button"
-              onClick={() => setAllModes('engineer')}
-              className="border border-[#1E293B] bg-[#111827] px-2.5 py-1 uppercase tracking-[0.08em] text-[#CBD5E1] transition-colors hover:border-[#38BDF8]/70 hover:text-[#F8FAFC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
-            >
-              Engineer
-            </button>
-          </div>
+          <span className="hidden font-mono text-[11px] uppercase tracking-[0.1em] text-[#94A3B8] sm:inline">
+            SELECT DOSSIER FOR FULL STORY &amp; SPECS
+          </span>
         </div>
 
-        {/* Bento Mission Stack */}
+        {/* Unified 2-Column Visual-First Bento Grid */}
         {orderedProjects.length > 0 ? (
-          <div className="mt-6 grid grid-cols-1 gap-6">
+          <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
             {orderedProjects.map((project, index) => (
-              <TelemetryCard
+              <TelemetryProjectCard
                 key={project.id}
                 project={project}
                 index={index}
-                mode={getMode(project.id)}
-                onModeChange={(next) => setMode(project.id, next)}
-                onSelectProject={onSelectProject}
+                priority={index < 2}
                 highlighted={highlightedProjectId === project.id}
+                autoPlayMs={AUTO_PLAY_STAGGERS[index % AUTO_PLAY_STAGGERS.length]}
+                onSelectProject={onSelectProject}
                 registerRef={(el) => {
                   cardRefs.current[project.id] = el;
                 }}
@@ -904,7 +566,7 @@ export function MissionControlView({
             <button
               type="button"
               onClick={() => onNavigate('room')}
-              className="inline-flex items-center gap-2 text-[#CBD5E1] transition-colors hover:text-[#38BDF8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+              className="inline-flex items-center gap-2 text-[#CBD5E1] transition-transform duration-150 hover:-translate-x-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               BACK TO LAB ROOM
@@ -915,7 +577,7 @@ export function MissionControlView({
             <button
               type="button"
               onClick={() => onNavigate('silicon-fab')}
-              className="inline-flex items-center gap-2 text-[#38BDF8] transition-colors hover:text-[#7DD3FC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+              className="inline-flex items-center gap-2 text-[#38BDF8] transition-transform duration-150 hover:translate-x-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
             >
               NEXT: STA-02 SILICON FAB
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useReducer, useState, type FormEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useReducer, useState, type FormEvent, type ReactNode } from 'react';
 import { Pause, Play, RotateCcw } from 'lucide-react';
 import type { TimerRegisterWidgetProps } from '../types/portfolio';
 
@@ -289,7 +289,7 @@ function ActionButton({
     <button
       type={type}
       onClick={onClick}
-      className={`inline-flex min-h-[2.5rem] items-center justify-center gap-2 border px-3.5 text-xs font-semibold transition-[background-color,border-color,transform] duration-100 active:translate-y-px ${tones[tone]} ${FOCUS}`}
+      className={`inline-flex min-h-[2.5rem] items-center justify-center gap-2 border px-3.5 text-xs font-semibold transition-transform duration-100 active:scale-[0.985] ${tones[tone]} ${FOCUS}`}
     >
       {children}
     </button>
@@ -497,7 +497,7 @@ function RegisterControls({ address, state, onOut, onIn }: ControlsProps) {
 /* Widget                                                              */
 /* ------------------------------------------------------------------ */
 
-export function TimerRegisterWidget({ className }: TimerRegisterWidgetProps) {
+export const TimerRegisterWidget = memo(function TimerRegisterWidget({ className }: TimerRegisterWidgetProps) {
   const [state, dispatch] = useReducer(reducer, POWER_ON);
   const [selected, setSelected] = useState<Address>(0x70);
   const panelId = useId();
@@ -558,7 +558,7 @@ export function TimerRegisterWidget({ className }: TimerRegisterWidgetProps) {
                     aria-label={`${hexAddress(register.address)} ${register.name}, ${register.access === 'R' ? 'read only' : 'read and write'}`}
                     data-register={hexAddress(register.address)}
                     onClick={() => setSelected(register.address)}
-                    className={`block w-full border-l-2 px-4 py-3 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#F8FAFC] ${
+                    className={`block w-full border-l-2 px-4 py-3 text-left transition-transform duration-100 active:scale-[0.985] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#F8FAFC] ${
                       active ? 'border-l-[#D4AF37] bg-[#171A1C]' : 'border-l-transparent hover:bg-[#121722]'
                     }`}
                   >
@@ -656,6 +656,6 @@ export function TimerRegisterWidget({ className }: TimerRegisterWidgetProps) {
       </div>
     </section>
   );
-}
+});
 
 export default TimerRegisterWidget;

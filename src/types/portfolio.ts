@@ -4,10 +4,39 @@ export type NavDestination = 'room' | StationId;
 
 export type ViewMode = 'recruiter' | 'engineer';
 
+export type MediaPresentation = 'photo' | 'schematic';
+
 export interface ProjectImage {
   url: string;
   caption?: string;
   alt: string;
+  presentation?: MediaPresentation;
+  figLabel?: string;
+}
+
+export interface StorySection {
+  id: string;
+  code: string;
+  title: string;
+  body: string[];
+  bullets?: string[];
+  imageIndex?: number;
+}
+
+export interface ProjectVideo {
+  src?: string;
+  poster?: string;
+  title: string;
+  caption: string;
+  durationLabel?: string;
+  expectedFilePath: string;
+}
+
+export interface ProjectFullDossier {
+  problemStatement?: string;
+  designProcess?: string[];
+  verificationAndResults?: string[];
+  reflectionFull?: string[];
 }
 
 export interface ProjectLink {
@@ -51,11 +80,15 @@ export interface Project {
   isFlagship?: boolean;
   isNew?: boolean;
   featuredOrder?: number;
+  role?: string;
   tags: string[];
   metrics?: ProjectMetric[];
   recruiterSummary: string;
   engineerDetails: EngineerDetails;
   images: ProjectImage[];
+  videos?: ProjectVideo[];
+  fullDossier?: ProjectFullDossier;
+  storySections?: StorySection[];
   links: ProjectLink[];
   hasTimerWidget?: boolean;
   channelLabel?: string;
@@ -97,6 +130,7 @@ export interface ProfileData {
   profilePhotoUrl: string;
   resumeUrl: string;
   resumeLocalPath: string;
+  fullPortfolioUrl?: string;
   email: string;
   linkedinUrl: string;
   githubUrl?: string;
@@ -125,6 +159,14 @@ export interface LabRoomProps {
 
 export interface TimerRegisterWidgetProps {
   className?: string;
+}
+
+export interface ProjectModalProps {
+  project: Project | null;
+  onClose: () => void;
+  theme?: StationId;
+  stationProjects?: Project[];
+  onSelectProject?: (project: Project) => void;
 }
 
 export interface StationViewProps {

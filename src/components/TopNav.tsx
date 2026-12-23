@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { motion } from 'framer-motion';
 import { Download, Search } from 'lucide-react';
 import type { NavDestination } from '../types/portfolio';
@@ -7,6 +8,7 @@ export interface TopNavProps {
   onNavigate: (dest: NavDestination) => void;
   onOpenCommand: () => void;
   resumeUrl: string;
+  onPreloadStation?: (dest: NavDestination) => void;
 }
 
 interface NavItem {
@@ -17,8 +19,10 @@ interface NavItem {
   code: string;
 }
 
+const ROOM_ITEM: NavItem = { id: 'room', label: 'Room View', shortLabel: 'Room', accentHex: '#94A3B8', code: 'HUB' };
+
 const NAV_ITEMS: NavItem[] = [
-  { id: 'room', label: 'Room View', shortLabel: 'Room', accentHex: '#94A3B8', code: 'HUB' },
+  ROOM_ITEM,
   { id: 'mission-control', label: 'Mission Control', shortLabel: 'Mission', accentHex: '#38BDF8', code: '01' },
   { id: 'silicon-fab', label: 'Silicon Fab', shortLabel: 'Silicon', accentHex: '#D4AF37', code: '02' },
   { id: 'lab-bench', label: 'Lab Bench', shortLabel: 'Bench', accentHex: '#4ADE80', code: '03' },
@@ -26,24 +30,25 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'corkboard', label: 'Scratchpad', shortLabel: 'Scratchpad', accentHex: '#D97706', code: '05' },
 ];
 
-export function TopNav({ active, onNavigate, onOpenCommand, resumeUrl }: TopNavProps) {
+export const TopNav = memo(function TopNav({ active, onNavigate, onOpenCommand, resumeUrl, onPreloadStation }: TopNavProps) {
   const isLight = active === 'datasheet';
   const isCork = active === 'corkboard';
 
+  // Opaque on purpose. A translucent or blurred bar makes the GPU re-read the moving room every frame.
   const headerClasses = isLight
-    ? 'bg-[#F4F4F0]/90 border-b border-[#111111]/20 text-[#111111]'
+    ? 'bg-[#F4F4F0] border-b border-[#111111]/20 text-[#111111]'
     : isCork
-      ? 'bg-[#1F1A15]/88 border-b border-[#C8A97E]/25 text-[#FAF6EE]'
-      : 'bg-[#0B0F17]/82 border-b border-white/10 text-[#F8FAFC]';
+      ? 'bg-[#1F1A15] border-b border-[#C8A97E]/25 text-[#FAF6EE]'
+      : 'bg-[#090D14] border-b border-white/10 text-[#F8FAFC]';
 
-  const activeItem = NAV_ITEMS.find((n) => n.id === active) ?? NAV_ITEMS[0];
+  const activeItem = NAV_ITEMS.find((n) => n.id === active) ?? ROOM_ITEM;
 
   const isMac =
     typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
 
   return (
     <header
-      className={`sticky top-0 z-50 w-full backdrop-blur-[12px] transition-colors duration-300 ${headerClasses}`}
+      className={`sticky top-0 z-50 w-full ${headerClasses}`}
     >
       <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between gap-3 px-4 sm:px-6">
         {/* Brand / Home Trigger */}
@@ -89,8 +94,10 @@ export function TopNav({ active, onNavigate, onOpenCommand, resumeUrl }: TopNavP
                 key={item.id}
                 type="button"
                 onClick={() => onNavigate(item.id)}
+                onPointerEnter={() => onPreloadStation?.(item.id)}
+                onFocus={() => onPreloadStation?.(item.id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 ${
+                className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1.5 text-xs lg:px-2 xl:px-2.5 font-medium focus:outline-none focus-visible:ring-2 ${
                   isLight ? 'focus-visible:ring-[#FF4F00]' : 'focus-visible:ring-[#38BDF8]'
                 } ${
                   isActive
@@ -135,14 +142,14 @@ export function TopNav({ active, onNavigate, onOpenCommand, resumeUrl }: TopNavP
             type="button"
             onClick={onOpenCommand}
             aria-label="Open command search (Cmd+K or Ctrl+K)"
-            className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 font-mono text-[11px] transition-colors focus:outline-none focus-visible:ring-2 ${
+            className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 font-mono text-[11px] focus:outline-none focus-visible:ring-2 ${
               isLight
                 ? 'border-[#111111]/30 bg-white text-[#111111] hover:border-[#111111] focus-visible:ring-[#FF4F00]'
                 : 'border-white/15 bg-white/5 text-slate-200 hover:border-white/30 hover:bg-white/10 focus-visible:ring-[#38BDF8]'
             }`}
           >
             <Search className="h-3.5 w-3.5 opacity-80" aria-hidden="true" />
-            <span className="hidden sm:inline">Search</span>
+            <span className="hidden sm:inline md:hidden lg:inline">Search</span>
             <kbd
               className={`rounded px-1 py-0.5 text-[10px] leading-none ${
                 isLight
@@ -160,7 +167,7 @@ export function TopNav({ active, onNavigate, onOpenCommand, resumeUrl }: TopNavP
             rel="noopener noreferrer"
             download="InternshipResume_OmPatel.pdf"
             title="Download Resume PDF"
-            className={`hidden sm:inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 ${
+            className={`hidden sm:inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 font-mono text-[11px] font-medium focus:outline-none focus-visible:ring-2 ${
               isLight
                 ? 'border-[#111111] bg-[#FF4F00] text-[#111111] hover:bg-[#e54700] focus-visible:ring-[#111111]'
                 : 'border-white/15 bg-white/5 text-slate-200 hover:border-[#FF4F00]/60 hover:text-white focus-visible:ring-[#38BDF8]'
@@ -186,8 +193,10 @@ export function TopNav({ active, onNavigate, onOpenCommand, resumeUrl }: TopNavP
               key={item.id}
               type="button"
               onClick={() => onNavigate(item.id)}
+              onPointerEnter={() => onPreloadStation?.(item.id)}
+              onFocus={() => onPreloadStation?.(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors focus:outline-none focus-visible:ring-2 ${
+              className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[11px] focus:outline-none focus-visible:ring-2 ${
                 isLight ? 'focus-visible:ring-[#FF4F00]' : 'focus-visible:ring-[#38BDF8]'
               } ${
                 isActive
@@ -216,6 +225,6 @@ export function TopNav({ active, onNavigate, onOpenCommand, resumeUrl }: TopNavP
       </nav>
     </header>
   );
-}
+});
 
 export default TopNav;
