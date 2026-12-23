@@ -245,14 +245,35 @@ export function ProjectModal({
     }
   }, [project, storySections]);
 
-  // Body scroll lock, focus restore, Escape + Arrow + Focus trap
+  const isOpen = Boolean(project);
+
+  // Dedicated body scroll lock — mathematically impossible to leak `overflow: hidden`
+  useEffect(() => {
+    if (!isOpen) {
+      document.body.style.overflow = '';
+      return;
+    }
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [isOpen]);
+
+  // Capture/restore focus cleanly on open -> close transitions only
+  useEffect(() => {
+    if (!isOpen) return;
+    prevFocusRef.current = document.activeElement as HTMLElement | null;
+    const focusTimer = window.setTimeout(() => closeBtnRef.current?.focus({ preventScroll: true }), 20);
+    return () => {
+      window.clearTimeout(focusTimer);
+      prevFocusRef.current?.focus?.({ preventScroll: true });
+      prevFocusRef.current = null;
+    };
+  }, [isOpen]);
+
+  // Keyboard navigation (Esc, Lightbox arrows, Tab focus trap)
   useEffect(() => {
     if (!project) return;
-
-    prevFocusRef.current = document.activeElement as HTMLElement | null;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const focusTimer = window.setTimeout(() => closeBtnRef.current?.focus(), 20);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -300,10 +321,7 @@ export function ProjectModal({
 
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = prevOverflow;
-      prevFocusRef.current?.focus?.();
     };
   }, [project, images.length, onClose]);
 
@@ -398,21 +416,20 @@ export function ProjectModal({
       (s) => s.id === 'architecture' || /architecture|register/i.test(s.title)
     )?.id ?? storySections[0]?.id;
 
+  if (!project) return null;
+
   return (
-    <AnimatePresence>
-      {project && (
-        <motion.div
-          key="project-modal-backdrop"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.18, ease: 'easeOut' }}
-          className="fixed inset-0 z-[95] flex items-center justify-center bg-[#070A10]/94 p-2 sm:p-5"
-          onClick={onClose}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="project-modal-title"
-        >
+    <motion.div
+      key="project-modal-backdrop"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.16, ease: 'easeOut' }}
+      className="fixed inset-0 z-[95] flex items-center justify-center bg-[#070A10]/95 p-2 sm:p-5"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="project-modal-title"
+    >
           <motion.div
             ref={dialogRef}
             key={project.id}
@@ -1074,8 +1091,6 @@ export function ProjectModal({
             )}
           </AnimatePresence>
         </motion.div>
-      )}
-    </AnimatePresence>
   );
 }
 
