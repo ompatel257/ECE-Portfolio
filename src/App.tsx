@@ -1,6 +1,7 @@
 import {
   Suspense,
   lazy,
+  startTransition,
   useCallback,
   useEffect,
   useMemo,
@@ -78,49 +79,23 @@ const BODY_BG_BY_DEST: Record<NavDestination, string> = {
   corkboard: '#2A241E',
 };
 
-const EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const ROOM_EXIT_MS = 160;
 
-interface Route {
-  active: NavDestination;
-  /** Where the visitor just came from. Decides which camera move plays. */
-  previous: NavDestination | null;
-}
-
-interface ViewTransition {
-  fromRoom: boolean;
-  reducedMotion: boolean;
-}
-
-/*
- * The room sits underneath and owns the camera move (see LabRoom's cameraVariants,
- * which inherit the enter/center/exit labels below). Station views sit on top with
- * their own opaque background and fade in over the moving camera.
- *
- * Only `opacity` and whole `transform` strings are animated. Framer hands those two to
- * the browser's compositor, so the motion keeps running while React mounts the view.
- */
 const ROOM_VARIANTS: Variants = {
   enter: { opacity: 0 },
   center: { opacity: 1, transition: { duration: 0.16, ease: 'easeOut' } },
-  exit: (transition?: RoomTransition) => ({
+  exit: {
     opacity: 0,
-    transition: { duration: 0.24, delay: transition?.reducedMotion ? 0 : 0.08, ease: 'easeOut' },
-  }),
+    transition: { duration: 0.12, ease: 'easeOut' },
+  },
 };
 
 const VIEW_VARIANTS: Variants = {
-  enter: ({ fromRoom, reducedMotion }: ViewTransition) =>
-    fromRoom && !reducedMotion ? { opacity: 0, transform: 'scale(0.98)' } : { opacity: 0 },
-  center: ({ fromRoom, reducedMotion }: ViewTransition) =>
-    fromRoom && !reducedMotion
-      ? {
-          opacity: 1,
-          transform: 'scale(1)',
-          transition: { duration: 0.24, delay: 0.08, ease: EASE },
-          // Drop the transform at rest so fixed and sticky children behave normally.
-          transitionEnd: { transform: 'none' },
-        }
-      : { opacity: 1, transition: { duration: 0.16, ease: 'easeOut' } },
+  enter: { opacity: 0 },
+  center: {
+    opacity: 1,
+    transition: { duration: 0.15, ease: 'easeOut' },
+  },
   exit: { opacity: 0, transition: { duration: 0.14, ease: 'easeOut' } },
 };
 
@@ -162,12 +137,11 @@ function StationFallback({ dest }: { dest: NavDestination }) {
 
 interface RouteFrameProps {
   dest: NavDestination;
-  transition: ViewTransition;
   children: ReactNode;
 }
 
-/** One route's animated layer. Holds `will-change` only while it is moving. */
-function RouteFrame({ dest, transition, children }: RouteFrameProps) {
+/** One route's animated layer. Holds `will-change: opacity` only while it is fading. */
+function RouteFrame({ dest, children }: RouteFrameProps) {
   const ref = useRef<HTMLDivElement>(null);
   const isRoom = dest === 'room';
 
@@ -184,7 +158,7 @@ function RouteFrame({ dest, transition, children }: RouteFrameProps) {
   }, []);
 
   const promote = () => {
-    if (ref.current) ref.current.style.willChange = isRoom ? 'opacity' : 'transform, opacity';
+    if (ref.current) ref.current.style.willChange = 'opacity';
   };
   const release = () => {
     if (ref.current) ref.current.style.willChange = 'auto';
@@ -193,7 +167,6 @@ function RouteFrame({ dest, transition, children }: RouteFrameProps) {
   return (
     <motion.div
       ref={ref}
-      custom={transition}
       variants={isRoom ? ROOM_VARIANTS : VIEW_VARIANTS}
       initial="enter"
       animate="center"
@@ -201,11 +174,17 @@ function RouteFrame({ dest, transition, children }: RouteFrameProps) {
       onAnimationStart={promote}
       onAnimationComplete={release}
       className={`relative col-start-1 row-start-1 min-h-[calc(100vh-3.5rem)] min-w-0 ${isRoom ? 'z-0' : 'z-10'}`}
-      style={{ transformOrigin: '50% 45vh', backgroundColor: BODY_BG_BY_DEST[dest] }}
+      style={{ backgroundColor: BODY_BG_BY_DEST[dest] }}
     >
       {children}
     </motion.div>
   );
+}
+
+interface Route {
+  active: NavDestination;
+  /** Where the visitor just came from. Decides which camera move plays. */
+  previous: NavDestination | null;
 }
 
 export function App() {
@@ -214,6 +193,7 @@ export function App() {
     active: initialHash.dest,
     previous: null,
   }));
+  const [zoomingTo, setZoomingTo] = useState<StationId | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [hasOpenedCommand, setHasOpenedCommand] = useState(false);
   const [selectedProject, setSelectedProject] = useState<Project | null>(() =>
@@ -225,6 +205,20 @@ export function App() {
   );
 
   const reducedMotion = useReducedMotion() ?? false;
+  const navTimerRef = useRef<number | null>(null);
+  const activeRef = useRef<NavDestination>(active);
+  const selectedProjectIdRef = useRef<string | null>(selectedProject?.id ?? null);
+  activeRef.current = active;
+  selectedProjectIdRef.current = selectedProject?.id ?? null;
+
+  const clearNavTimer = useCallback(() => {
+    if (navTimerRef.current !== null) {
+      window.clearTimeout(navTimerRef.current);
+      navTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearNavTimer(), [clearNavTimer]);
 
   const goTo = useCallback((next: NavDestination) => {
     preloadStation(next);
@@ -240,8 +234,13 @@ export function App() {
 
   // Sync URL hash -> state (browser back/forward + #<station>/<project-id> deep links)
   useEffect(() => {
-    const onHashChange = () => {
+    const onLocationChange = () => {
       const { dest, projectId } = parseHashRoute();
+      if (dest === activeRef.current && (projectId ?? null) === selectedProjectIdRef.current) {
+        return;
+      }
+      clearNavTimer();
+      setZoomingTo(null);
       goTo(dest);
       if (projectId) {
         const match = PROJECTS.find((p) => p.id === projectId) ?? null;
@@ -255,9 +254,13 @@ export function App() {
       setSelectedProject(null);
       window.scrollTo({ top: 0, behavior: 'instant' });
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, [goTo]);
+    window.addEventListener('popstate', onLocationChange);
+    window.addEventListener('hashchange', onLocationChange);
+    return () => {
+      window.removeEventListener('popstate', onLocationChange);
+      window.removeEventListener('hashchange', onLocationChange);
+    };
+  }, [clearNavTimer, goTo]);
 
   // Centralize body scroll lock across all top-level overlays
   useEffect(() => {
@@ -295,17 +298,43 @@ export function App() {
 
   const handleNavigate = useCallback(
     (dest: NavDestination) => {
-      goTo(dest);
+      clearNavTimer();
       setSelectedProject(null);
       setHighlightedProjectId(null);
+
       const targetHash = `#${dest}`;
       if (window.location.hash !== targetHash) {
-        window.location.hash = dest;
+        window.history.pushState(null, '', targetHash);
       }
+
+      if (dest === activeRef.current) {
+        setZoomingTo(null);
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        return;
+      }
+
+      // Phase 1 (Frame 0): start the GPU room zoom immediately without mounting the station.
+      if (activeRef.current === 'room' && dest !== 'room' && !reducedMotion) {
+        preloadStation(dest);
+        setZoomingTo(dest);
+        navTimerRef.current = window.setTimeout(() => {
+          navTimerRef.current = null;
+          // Phase 2 (160ms): commit the heavy station swap as a transition.
+          startTransition(() => {
+            goTo(dest);
+            setZoomingTo(null);
+          });
+          window.scrollTo({ top: 0, behavior: 'instant' });
+        }, ROOM_EXIT_MS);
+        return;
+      }
+
+      setZoomingTo(null);
+      goTo(dest);
       // Instant, so page scroll never fights the camera move.
       window.scrollTo({ top: 0, behavior: 'instant' });
     },
-    [goTo]
+    [clearNavTimer, goTo, reducedMotion]
   );
 
   const handleSelectStation = useCallback(
@@ -354,16 +383,36 @@ export function App() {
 
   const handleSelectProjectFromPalette = useCallback(
     (project: Project) => {
-      goTo(project.station);
+      clearNavTimer();
       setHighlightedProjectId(project.id);
       const targetHash = `#${project.station}/${project.id}`;
       if (window.location.hash !== targetHash) {
-        window.history.replaceState(null, '', targetHash);
+        window.history.pushState(null, '', targetHash);
       }
+
+      if (activeRef.current === 'room' && !reducedMotion) {
+        preloadStation(project.station);
+        setSelectedProject(null);
+        setZoomingTo(project.station);
+        navTimerRef.current = window.setTimeout(() => {
+          navTimerRef.current = null;
+          startTransition(() => {
+            goTo(project.station);
+            setZoomingTo(null);
+            setHasOpenedModal(true);
+            setSelectedProject(project);
+          });
+          window.scrollTo({ top: 0, behavior: 'instant' });
+        }, ROOM_EXIT_MS);
+        return;
+      }
+
+      setZoomingTo(null);
+      goTo(project.station);
       setHasOpenedModal(true);
       setSelectedProject(project);
     },
-    [goTo]
+    [clearNavTimer, goTo, reducedMotion]
   );
 
   const activeModalStationProjects = useMemo(() => {
@@ -389,8 +438,7 @@ export function App() {
     document.getElementById('main-content')?.focus();
   }, []);
 
-  const roomTransition: RoomTransition = { destination: active, reducedMotion };
-  const viewTransition: ViewTransition = { fromRoom: previous === 'room', reducedMotion };
+  const roomTransition: RoomTransition = { destination: zoomingTo ?? active, reducedMotion };
 
   return (
     <MotionConfig reducedMotion="user">
@@ -422,13 +470,14 @@ export function App() {
           className="grid flex-1 grid-cols-[minmax(0,1fr)] outline-none"
         >
           <AnimatePresence custom={roomTransition}>
-            <RouteFrame key={active} dest={active} transition={viewTransition}>
+            <RouteFrame key={active} dest={active}>
               {active === 'room' && (
                 <LabRoom
                   onSelectStation={handleSelectStation}
                   onHoverStation={preloadStation}
                   activeStation={previous === 'room' ? null : previous}
                   projectCounts={projectCounts}
+                  zoomingTo={zoomingTo}
                 />
               )}
 

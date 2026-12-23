@@ -25,10 +25,12 @@ export interface RoomTransition {
   reducedMotion: boolean;
 }
 
-/** Adds an optional preload hook to the shared props without touching types/portfolio.ts. */
+/** Adds optional preload & 2-phase zoom hooks without touching types/portfolio.ts. */
 export type LabRoomSceneProps = LabRoomProps & {
   /** Called on pointer enter and focus, so App can fetch the station's chunk before the click. */
   onHoverStation?: (station: StationId) => void;
+  /** Set during Phase 1 before the destination station mounts, starting the GPU zoom immediately. */
+  zoomingTo?: StationId | null;
 };
 
 /* ------------------------------------------------------------------ */
@@ -50,6 +52,7 @@ const ROOM_Y = 11;
 const WALL_H = 4;
 
 const EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const EASE_ZOOM_IN: [number, number, number, number] = [0.32, 0, 0.2, 1];
 
 const round = (n: number) => Math.round(n * 100) / 100;
 
@@ -112,7 +115,7 @@ const SCENES: readonly StationScene[] = [
     fallbackLabel: 'Mission Control',
     accent: '#38BDF8',
     focal: [1, 5.6, 2.3],
-    zoom: 2,
+    zoom: 1.55,
     extents: [
       [0.4, 3.3, 0, 2.2, 4.8, 1.35],
       [0.8, 3.5, 1.35, 0.3, 4.3, 1.65],
@@ -133,7 +136,7 @@ const SCENES: readonly StationScene[] = [
     fallbackLabel: 'Silicon Fab',
     accent: '#D4AF37',
     focal: [5.5, 8.8, 1.4],
-    zoom: 2,
+    zoom: 1.55,
     extents: [
       [3.75, 7.5, 0, 4.3, 2.4, 1.35],
       [4.05, 7.6, 1.3, 2.1, 0.7, 1],
@@ -151,7 +154,7 @@ const SCENES: readonly StationScene[] = [
     fallbackLabel: 'Lab Bench',
     accent: '#4ADE80',
     focal: [8.2, 1.8, 1.95],
-    zoom: 2,
+    zoom: 1.55,
     extents: [
       [6.9, 0.7, 0, 4.7, 2.1, 1.35],
       [7.3, 1, 1.3, 3.5, 0.8, 1.25],
@@ -170,7 +173,7 @@ const SCENES: readonly StationScene[] = [
     fallbackLabel: 'Datasheet',
     accent: '#FF4F00',
     focal: [10.7, 6.7, 1.65],
-    zoom: 2,
+    zoom: 1.55,
     extents: [
       [9.25, 5.35, 0, 3.5, 2.7, 1.15],
       [9.25, 5.35, 1.15, 3.5, 0.1, 1.05],
@@ -193,7 +196,7 @@ const SCENES: readonly StationScene[] = [
     fallbackLabel: 'Corkboard',
     accent: '#D97706',
     focal: [3.7, 0.1, 2.6],
-    zoom: 2,
+    zoom: 1.55,
     extents: [[1.5, 0, 1.5, 4.4, 0.12, 2.2]],
     layer: 1,
     hud: 'below',
@@ -308,7 +311,7 @@ const pctY = (n: number) => `${round((n / VIEW_H) * 100)}%`;
 /* ------------------------------------------------------------------ */
 
 const STAGE_RATIO = VIEW_W / VIEW_H;
-const CAMERA_SECONDS = 0.36;
+const CAMERA_SECONDS = 0.24;
 const CAMERA_HOME = 'translate3d(0px, 0px, 0px) scale(1)';
 const CAMERA_ARRIVING = 'translate3d(0px, 0px, 0px) scale(0.98)';
 
@@ -1303,9 +1306,9 @@ const FloorNets = memo(function FloorNets({ lit }: { lit: StationId | null }) {
 const SCENE_CSS = `
 .lab-hit{fill:transparent;stroke:transparent;stroke-width:3;stroke-linejoin:round;cursor:pointer;outline:none;pointer-events:all}
 .lab-hit:focus-visible{stroke:#F8FAFC}
-.lab-stage,.lab-station{will-change:transform;contain:layout style paint}
+.lab-stage{will-change:transform,opacity;contain:layout style paint}
 .lab-station{transition:transform 240ms cubic-bezier(.22,1,.36,1)}
-.lab-fade{will-change:opacity;transition:opacity 180ms ease-out}
+.lab-fade{transition:opacity 180ms ease-out}
 @keyframes lab-cursor{0%,55%{opacity:1}56%,100%{opacity:0}}
 @keyframes lab-blink{0%,60%{opacity:1}70%,90%{opacity:.1}100%{opacity:1}}
 @keyframes lab-pulse{0%,100%{opacity:.1}50%{opacity:1}}
@@ -1516,43 +1519,85 @@ const STAGE_STYLE = {
   aspectRatio: `${VIEW_W} / ${VIEW_H}`,
 };
 
-function IsometricRoom({ onSelectStation, onHoverStation, activeStation, projectCounts }: LabRoomSceneProps) {
+function IsometricRoom({ onSelectStation, onHoverStation, activeStation, projectCounts, zoomingTo = null }: LabRoomSceneProps) {
   const still = useReducedMotion() ?? false;
   const present = useIsPresent();
+  const isExiting = Boolean(zoomingTo) || !present;
   const stageRef = useRef<HTMLDivElement>(null);
+  const stageWidthRef = useRef<number>(
+    typeof window === 'undefined' ? VIEW_W : estimateStageWidth()
+  );
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width;
+      if (width && width > 0) {
+        stageWidthRef.current = width;
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const cameraVariants = useMemo<Variants>(() => {
-    const transition = { duration: still ? 0 : CAMERA_SECONDS, ease: EASE };
+    const returnTransition = { duration: still ? 0 : CAMERA_SECONDS, ease: EASE };
     return {
       enter: {
-        transform: still ? CAMERA_HOME : activeStation ? cameraAt(activeStation, estimateStageWidth()) : CAMERA_ARRIVING,
+        transform: still ? CAMERA_HOME : activeStation ? cameraAt(activeStation, stageWidthRef.current) : CAMERA_ARRIVING,
+        opacity: 1,
       },
-      center: { transform: CAMERA_HOME, transition },
-      exit: (route?: RoomTransition) => ({
-        transform:
-          still || route?.reducedMotion
+      center: { transform: CAMERA_HOME, opacity: 1, transition: returnTransition },
+      exit: (route?: RoomTransition) => {
+        const noMotion = still || route?.reducedMotion;
+        return {
+          transform: noMotion
             ? CAMERA_HOME
-            : cameraAt(route?.destination, stageRef.current?.offsetWidth ?? estimateStageWidth()),
-        transition,
-      }),
+            : cameraAt(route?.destination, stageWidthRef.current),
+          opacity: 0,
+          transition: {
+            transform: { duration: noMotion ? 0 : CAMERA_SECONDS, ease: EASE_ZOOM_IN },
+            opacity: { duration: noMotion ? 0 : 0.12, ease: 'easeOut' },
+          },
+        };
+      },
     };
   }, [activeStation, still]);
+
+  const stageAnimate = zoomingTo
+    ? {
+        transform: still ? CAMERA_HOME : cameraAt(zoomingTo, stageWidthRef.current),
+        opacity: 0,
+        transition: {
+          transform: { duration: still ? 0 : CAMERA_SECONDS, ease: EASE_ZOOM_IN },
+          opacity: { duration: still ? 0 : 0.14, delay: still ? 0 : 0.09, ease: 'easeOut' },
+        },
+      }
+    : 'center';
 
   return (
     <section
       aria-label="Engineering lab, room view"
       className={`relative flex min-h-[calc(100vh-3.5rem)] items-center justify-center overflow-hidden ${
-        present ? '' : 'lab-exiting'
+        isExiting ? 'lab-exiting pointer-events-none' : ''
       }`}
     >
       <motion.div
         variants={INTRO_VARIANTS}
+        animate={isExiting ? { opacity: 0, transition: { duration: 0.1 } } : 'center'}
         className="pointer-events-none absolute left-5 top-5 z-10 max-w-[13rem] xl:left-8 xl:top-8 xl:max-w-[19rem]"
       >
         <RoomIntro />
       </motion.div>
 
-      <motion.div ref={stageRef} variants={cameraVariants} className="lab-stage relative shrink-0" style={STAGE_STYLE}>
+      <motion.div
+        ref={stageRef}
+        variants={cameraVariants}
+        animate={stageAnimate}
+        className="lab-stage relative shrink-0"
+        style={STAGE_STYLE}
+      >
         <RoomShell />
         <RackAmbient />
         <StationStage
@@ -1560,7 +1605,7 @@ function IsometricRoom({ onSelectStation, onHoverStation, activeStation, project
           onHoverStation={onHoverStation}
           projectCounts={projectCounts}
           still={still}
-          present={present}
+          present={!isExiting}
         />
       </motion.div>
     </section>
